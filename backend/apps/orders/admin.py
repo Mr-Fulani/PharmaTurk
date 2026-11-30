@@ -1001,8 +1001,8 @@ class OrderAdmin(admin.ModelAdmin):
         # Менеджер сменил статус — уведомляем клиента (Telegram/email) после коммита.
         # По заявке «Найти товар» клиенту автоматически ничего не уходит: её нет в его профиле
         if change and 'status' in getattr(form, 'changed_data', []) and not self._is_sourcing(obj):
-            order_id = obj.pk
-            transaction.on_commit(lambda: notify_order_status_changed.delay(order_id))
+            order_id, status = obj.pk, obj.status
+            transaction.on_commit(lambda: notify_order_status_changed.delay(order_id, status))
 
 
 @admin.register(OrderItem)

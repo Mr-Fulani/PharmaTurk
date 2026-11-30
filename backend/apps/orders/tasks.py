@@ -1121,22 +1121,29 @@ def _send_telegram_text(chat_id: str, text: str) -> bool:
             json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown", "disable_web_page_preview": True},
             timeout=15,
         )
-    except requests.RequestException:
-        logger.warning("Telegram send error to %s", chat_id)
+    except requests.RequestException as exc:
+        logger.warning("Telegram send error: %s", type(exc).__name__)
         return False
     if not resp.ok:
-        logger.warning("Telegram send failed to %s: HTTP %s", chat_id, resp.status_code)
+        # Текст ответа Telegram без токена и chat_id: «can't parse entities», «chat not found»…
+        description = ""
+        try:
+            description = str(resp.json().get("description", ""))[:200]
+        except Exception:  # noqa: BLE001 — ответ не JSON
+            pass
+        logger.warning("Telegram send failed: HTTP %s %s", resp.status_code, description)
     return bool(resp.ok)
 
 
 def _send_plain_email(recipient: str, subject: str, text: str) -> None:
+    """Простое письмо тем же путём, что и чек: API-провайдер (Resend…), иначе SMTP с запасным IPv4."""
     message = EmailMultiAlternatives(
         subject=subject,
         body=text,
         from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@mudaroba.local"),
         to=[recipient],
     )
-    message.send()
+    _send_email_with_ipv4_fallback(message)
 
 
 def _site_url() -> str:
@@ -1182,26 +1189,63 @@ def build_order_status_message(order, locale: str = "ru") -> str | None:
     return text
 
 
-@app.task(bind=True, autoretry_for=(Exception,), retry_backoff=30, max_retries=3)
-def notify_order_status_changed(self, order_id: int) -> None:
-    """Уведомляет клиента о смене статуса заявки менеджером: Telegram (если включён) и email."""
-    try:
-        order = Order.objects.select_related("user").get(pk=order_id)
-    except Order.DoesNotExist:
+def _status_message_target(order_id: int, status: str | None):
+    """Заявка и текст для клиента; None — заявки нет, у статуса нет текста или статус уже сменили снова."""
+    order = Order.objects.select_related("user").filter(pk=order_id).first()
+    if order is None:
+        return None, None
+    if status and order.status != status:
+        # Менеджер успел сменить статус ещё раз: о нём уйдёт своё уведомление, устаревшее не шлём
+        logger.info("Order %s status notification skipped: status %s is outdated (now %s)", order.number, status, order.status)
+        return None, None
+    text = build_order_status_message(order, _user_locale(order.user))
+    if not text:
+        logger.info("Order %s status notification skipped: no client message for status %s", order.number, order.status)
+        return None, None
+    return order, text
+
+
+@app.task
+def notify_order_status_changed(order_id: int, status: str | None = None) -> None:
+    """Уведомляет клиента о смене статуса заявки менеджером: Telegram (если включён) и email.
+
+    status — статус, который поставил менеджер. Telegram уходит один раз; письмо — отдельной
+    задачей со своими повторами, чтобы ошибка почты не слала Telegram заново.
+    """
+    order, text = _status_message_target(order_id, status)
+    if order is None:
         return
     user = order.user
-    locale = _user_locale(user)
-    text = build_order_status_message(order, locale)
-    if not text:
+    telegram_id = str(getattr(user, "telegram_id", "") or "").strip()
+    if not user:
+        logger.info("Order %s status notification: Telegram skipped, guest request", order.number)
+    elif not getattr(user, "telegram_notifications", False):
+        logger.info("Order %s status notification: Telegram skipped, notifications off", order.number)
+    elif not telegram_id:
+        logger.info("Order %s status notification: Telegram skipped, account not linked", order.number)
+    elif _send_telegram_text(telegram_id, text):
+        logger.info("Order %s status notification: Telegram sent (%s)", order.number, order.status)
+    else:
+        logger.warning("Order %s status notification: Telegram not sent (%s)", order.number, order.status)
+    send_order_status_email.delay(order_id, order.status)
+
+
+@app.task(bind=True, autoretry_for=(Exception,), retry_backoff=30, max_retries=3)
+def send_order_status_email(self, order_id: int, status: str) -> None:
+    """Письмо клиенту о новом статусе; при повторе статус сверяется заново."""
+    order, text = _status_message_target(order_id, status)
+    if order is None:
         return
-    if user and getattr(user, "telegram_notifications", False) and getattr(user, "telegram_id", ""):
-        _send_telegram_text(str(user.telegram_id).strip(), text)
+    user = order.user
     recipient = get_order_customer_email(order)
-    if recipient and (user is None or getattr(user, "email_notifications", True)):
-        subject = (
-            f"Order {order.number}: status update" if locale == "en" else f"Заказ {order.number}: новый статус"
-        )
-        _send_plain_email(recipient, subject, text.replace("`", ""))
+    if not recipient or (user is not None and not getattr(user, "email_notifications", True)):
+        logger.info("Order %s status notification: email skipped", order.number)
+        return
+    subject = (
+        f"Order {order.number}: status update" if _user_locale(user) == "en" else f"Заказ {order.number}: новый статус"
+    )
+    _send_plain_email(recipient, subject, text.replace("`", ""))
+    logger.info("Order %s status notification: email sent (%s)", order.number, order.status)
 
 
 @app.task(name="orders.remind_abandoned_carts")

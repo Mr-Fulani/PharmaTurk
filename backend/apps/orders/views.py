@@ -754,6 +754,17 @@ def _decrement_stock_for_cart_item(product: Product, chosen_size: Optional[str],
     locked_product.save(update_fields=["stock_quantity", "is_available", "updated_at"])
 
 
+def _order_items_prefetch() -> list:
+    """Позиции заказа с товарами, их переводами и фото (галерея товара и записи раздела) — по запросу на тип, не на позицию."""
+    from apps.catalog.admin_links import domain_record_prefetches
+
+    return [
+        'items__product__translations',
+        'items__product__images',
+        *domain_record_prefetches('items__product', with_photos=True),
+    ]
+
+
 def _get_cart_with_prefetch(cart: Cart):
     """Корзина с prefetch для позиций, товаров и изображений (в т.ч. domain_item)."""
     from django.db.models import Prefetch
@@ -1650,7 +1661,7 @@ class OrderViewSet(viewsets.ViewSet):
             return (
                 Order.objects.filter(user=user, number=number, kind=Order.Kind.CART)
                 .select_related('user', 'shipping_address', 'promo_code')
-                .prefetch_related('items')
+                .prefetch_related(*_order_items_prefetch())
                 .get()
             )
         except Order.DoesNotExist:
@@ -1682,26 +1693,17 @@ class OrderViewSet(viewsets.ViewSet):
         ]
     )
     def list(self, request):
-        from django.db.models import Prefetch
-        from apps.catalog.models import ProductImage
-        
         orders = (
             Order.objects
             .filter(user=request.user, kind=Order.Kind.CART)
             .select_related('promo_code')
-            .prefetch_related(
-                Prefetch(
-                    'items__product__images',
-                    queryset=ProductImage.objects.all().order_by('is_main', 'sort_order')
-                ),
-                'items__product__translations'
-            )
+            .prefetch_related(*_order_items_prefetch())
             .order_by('-created_at')
         )
         return Response(OrderSerializer(orders, many=True, context={'request': request}).data)
 
     def retrieve(self, request, pk: int | None = None):
-        order = Order.objects.filter(user=request.user, pk=pk, kind=Order.Kind.CART).prefetch_related('items', 'items__product__translations').first()
+        order = Order.objects.filter(user=request.user, pk=pk, kind=Order.Kind.CART).prefetch_related(*_order_items_prefetch()).first()
         if not order:
             raise Http404(_("Заказ не найден"))
         return Response(OrderSerializer(order, context={'request': request}).data)
