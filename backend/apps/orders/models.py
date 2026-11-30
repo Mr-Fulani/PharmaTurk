@@ -607,6 +607,7 @@ class Order(models.Model):
         PRICE_SENT = "price_sent", _("Назвали цену — ждём решения")
         AGREED = "agreed", _("Клиент согласен — ждём оплату")
         PAID = "paid", _("Оплачено — закупаем")
+        PURCHASED = "purchased", _("Закупили — ждём отправки")
         SHIPPED = "shipped", _("Отправлено")
         DONE = "done", _("Завершена")
         CANCELLED = "cancelled", _("Не состоялась")

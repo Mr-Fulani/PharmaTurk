@@ -39,13 +39,16 @@ ORDERS_MENU_COMMAND = {"command": "orders", "description": "Незакрытые
 NO_ACCESS = "Нет доступа: кнопки и список — только для участников чата заявок."
 
 # Ход заявки по порядку; «Не состоялась» — в стороне, с причиной
-CHAIN = [PS.NEW, PS.IN_PROGRESS, PS.WAITING_CLIENT, PS.PRICE_SENT, PS.AGREED, PS.PAID, PS.SHIPPED, PS.DONE]
+CHAIN = [
+    PS.NEW, PS.IN_PROGRESS, PS.WAITING_CLIENT, PS.PRICE_SENT, PS.AGREED, PS.PAID, PS.PURCHASED, PS.SHIPPED, PS.DONE,
+]
 BUTTONS = {
     PS.IN_PROGRESS: "🛠 Взять в работу",
     PS.WAITING_CLIENT: "💬 Написали клиенту",
     PS.PRICE_SENT: "💰 Назвали цену",
     PS.AGREED: "🤝 Клиент согласен",
     PS.PAID: "✅ Оплачено",
+    PS.PURCHASED: "🛍 Закупили",
     PS.SHIPPED: "📦 Отправлено",
     PS.DONE: "🏁 Завершена",
 }
@@ -56,7 +59,8 @@ NEXT = {
     PS.WAITING_CLIENT: [PS.PRICE_SENT, PS.AGREED],
     PS.PRICE_SENT: [PS.AGREED, PS.PAID],
     PS.AGREED: [PS.PAID],
-    PS.PAID: [PS.SHIPPED],
+    PS.PAID: [PS.PURCHASED, PS.SHIPPED],
+    PS.PURCHASED: [PS.SHIPPED],
     PS.SHIPPED: [PS.DONE],
 }
 # Быстрый путь к готовому сообщению клиенту после шага

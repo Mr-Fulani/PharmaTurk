@@ -23,7 +23,9 @@ from .forms import (
     PRODUCT_CATEGORY_HELP,
 )
 from .admin_variant_ai import VariantAIAdminMixin
-from .admin_media import AdminMediaHelpTextMixin, MainMediaPreviewAdminMixin, resolve_media_url, render_media_preview
+from .admin_media import (
+    AdminMediaHelpTextMixin, MainMediaPreviewAdminMixin, main_media_preview_html, resolve_media_url, render_media_preview,
+)
 from .admin_price import PublicCatalogPriceAdminMixin
 from .models import (
     CategoryType, Category, CategoryTranslation, CategoryCollection, CategoryCollectionTranslation, MedicineGroup, MedicineGroupTranslation, CategoryMedicines, CategorySupplements, CategoryMedicalEquipment,
@@ -1388,7 +1390,7 @@ class BaseProductAdmin(MainMediaPreviewAdminMixin, MainPhotoGalleryAdminMixin, A
             return _("Нет медиа")
         image_url = resolve_media_url(obj, 'main_image_file', 'main_image')
         video_url = resolve_media_url(obj, 'main_video_file', 'video_url')
-        return render_media_preview(image_url or video_url)
+        return main_media_preview_html(obj, image_url or video_url)
     main_media_preview.short_description = _("Превью медиа")
 
 
@@ -1897,7 +1899,7 @@ class ClothingVariantAdmin(MainMediaPreviewAdminMixin, AdminMediaHelpTextMixin, 
     def main_media_preview(self, obj):
         if not obj:
             return _("Нет медиа")
-        return render_media_preview(resolve_media_url(obj, 'main_image_file', 'main_image'))
+        return main_media_preview_html(obj, resolve_media_url(obj, 'main_image_file', 'main_image'))
 
 
 def _product_category_path(obj):
@@ -2297,7 +2299,7 @@ class ShoeVariantAdmin(MainMediaPreviewAdminMixin, AdminMediaHelpTextMixin, Vari
     def main_media_preview(self, obj):
         if not obj:
             return _("Нет медиа")
-        return render_media_preview(resolve_media_url(obj, 'main_image_file', 'main_image'))
+        return main_media_preview_html(obj, resolve_media_url(obj, 'main_image_file', 'main_image'))
 
 
 def shoe_product_changelist_canonical_queryset(queryset):

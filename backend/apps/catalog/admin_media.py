@@ -110,6 +110,24 @@ def render_media_preview(url: str, *, max_width: int = 180, max_height: int = 10
     )
 
 
+def main_media_preview_html(obj, url: str):
+    """«Превью медиа» на странице товара: заданное главное фото или видео; если их нет — фото,
+    которое показывает сайт (первое из галереи, у товара с цветами — фото цвета), с подписью."""
+    if url or not obj:
+        return render_media_preview(url)
+    from .admin_links import product_photo_url, record_photo_url
+    from .models import Product
+
+    fallback = product_photo_url(obj) if isinstance(obj, Product) else record_photo_url(obj)
+    if not fallback:
+        return render_media_preview("")
+    return format_html(
+        '<div style="color:#666;margin-bottom:4px;">{}</div>{}',
+        _("Главное фото не задано — на сайте показывается это фото из галереи"),
+        render_media_preview(fallback),
+    )
+
+
 class AdminMediaHelpTextMixin:
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         field = super().formfield_for_dbfield(db_field, request, **kwargs)
@@ -125,5 +143,5 @@ class MainMediaPreviewAdminMixin:
             return _("Нет медиа")
         image_url = resolve_media_url(obj, 'main_image_file', 'main_image') if hasattr(obj, 'main_image_file') else ""
         video_url = resolve_media_url(obj, 'main_video_file', 'video_url') if hasattr(obj, 'main_video_file') else ""
-        return render_media_preview(image_url or video_url)
+        return main_media_preview_html(obj, image_url or video_url)
     main_media_preview.short_description = _("Превью медиа")

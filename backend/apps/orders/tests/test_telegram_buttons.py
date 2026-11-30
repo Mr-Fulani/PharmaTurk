@@ -109,8 +109,9 @@ def test_new_order_keyboard_has_next_steps_and_links():
     [
         (PS.IN_PROGRESS, ["💬 Написали клиенту", "💰 Назвали цену", "🤝 Клиент согласен", "❌ Не состоялась", "↩️ Вернуть: Новая"]),
         (PS.PRICE_SENT, ["🤝 Клиент согласен", "✅ Оплачено", "❌ Не состоялась", "↩️ Вернуть: Написали клиенту"]),
-        (PS.PAID, ["📦 Отправлено", "❌ Не состоялась", "↩️ Вернуть: Клиент согласен"]),
-        (PS.SHIPPED, ["🏁 Завершена", "❌ Не состоялась", "↩️ Вернуть: Оплачено", "✉️ Сообщение: заказ отправлен"]),
+        (PS.PAID, ["🛍 Закупили", "📦 Отправлено", "❌ Не состоялась", "↩️ Вернуть: Клиент согласен"]),
+        (PS.PURCHASED, ["📦 Отправлено", "❌ Не состоялась", "↩️ Вернуть: Оплачено"]),
+        (PS.SHIPPED, ["🏁 Завершена", "❌ Не состоялась", "↩️ Вернуть: Закупили", "✉️ Сообщение: заказ отправлен"]),
         (PS.DONE, ["↩️ Вернуть: Отправлено", "⭐ Попросить отзыв"]),
         (PS.CANCELLED, ["↩️ Вернуть в работу"]),
     ],
@@ -126,12 +127,13 @@ def test_no_write_button_without_usable_contact():
 
 
 def test_callback_data_fits_telegram_limit():
-    order = _order(processing_status=PS.WAITING_CLIENT)
-    order.id = 99_999_999_999
-    for menu in ("main", "fail", "msg"):
-        for row in order_keyboard(order, menu=menu)["inline_keyboard"]:
-            for button in row:
-                assert len(button.get("callback_data", "").encode()) <= 64
+    for status in (PS.WAITING_CLIENT, PS.PAID, PS.PURCHASED):
+        order = _order(processing_status=status)
+        order.id = 99_999_999_999
+        for menu in ("main", "fail", "msg"):
+            for row in order_keyboard(order, menu=menu)["inline_keyboard"]:
+                for button in row:
+                    assert len(button.get("callback_data", "").encode()) <= 64
 
 
 # ─── Нажатия ──────────────────────────────────────────────────────────────────

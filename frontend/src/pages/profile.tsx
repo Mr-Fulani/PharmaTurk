@@ -90,13 +90,13 @@ interface Address {
 }
 
 const ORDER_STATUS_MAP: Record<string, string> = {
-  new: 'profile_order_status_new',
-  pending_payment: 'profile_order_status_pending_payment',
-  paid: 'profile_order_status_paid',
-  processing: 'profile_order_status_processing',
-  shipped: 'profile_order_status_shipped',
-  delivered: 'profile_order_status_delivered',
-  cancelled: 'profile_order_status_cancelled',
+  new: 'order_status_new',
+  pending_payment: 'order_status_pending_payment',
+  paid: 'order_status_paid',
+  processing: 'order_status_processing',
+  shipped: 'order_status_shipped',
+  delivered: 'order_status_delivered',
+  cancelled: 'order_status_cancelled',
 }
 
 export default function ProfilePage() {
