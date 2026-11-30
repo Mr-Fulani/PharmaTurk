@@ -45,7 +45,26 @@
 Для PDF обязательны корректные `R2_*`: без endpoint или bucket генератор
 возвращает пустой результат, после чего Celery-задача уходит в retry. Рендерер
 намеренно запрещает любые внешние ресурсы; это ограничивает SSRF и сетевые
-зависания WeasyPrint. Логотипы и стили чека должны быть self-contained.
+зависания WeasyPrint. Стили чека встроены в шаблон.
+
+Логотип-полумесяц и иконки Telegram, WhatsApp, Instagram — PNG
+(`backend/apps/orders/static/orders/emails/{logo,telegram,whatsapp,instagram}.png`, 2× размера
+показа, круг фона внутри картинки). До 30.11.2026 они были встроенным SVG, а Gmail и другие
+почтовые клиенты SVG вырезают: в письме оставались пустые кружки.
+
+- В письме — абсолютный адрес сайта: `https://mudaroba.com/static/orders/emails/….png`
+  (`receipt_image_urls()` в `apps/orders/services.py`, сайт из `FRONTEND_SITE_URL`). `/static/`
+  отдаёт nginx из `collectstatic`, который выполняется при каждом запуске backend. Правило
+  Cloudflare «Hotlink images» касается только `cdn.mudaroba.com` и `proxy-media`, поэтому прокси
+  Gmail картинки получает.
+- В PDF сеть по-прежнему закрыта: загрузчик WeasyPrint отдаёт ровно эти адреса из файлов на
+  диске (`_receipt_local_image`), любой другой адрес запрещён.
+- Новую картинку чека добавлять так же: PNG в эту папку, имя в `RECEIPT_IMAGES`. Если меняется
+  картинка с тем же именем, nginx отдаёт `/static/` с `expires 30d`, поэтому лучше новое имя.
+
+Цена и сумма позиции и строки итогов не рвутся посреди числа (`white-space:nowrap`), валюта
+при нехватке места переносится строкой ниже. На экране уже 480 px суммы позиций мельче
+(класс `receipt-amount`).
 
 Email берётся сначала из `order.contact_email`, затем из профиля обычного
 пользователя. Адрес staff/superuser как fallback не используется.

@@ -358,8 +358,36 @@ def render_receipt_html(
         "receipt": payload,
         "labels": labels,
         "lang": loc,
+        "images": receipt_image_urls(),
     }
     return render_to_string("emails/order_receipt.html", context)
+
+
+RECEIPT_IMAGES = ("logo", "telegram", "whatsapp", "instagram")
+
+
+def receipt_image_urls() -> dict[str, str]:
+    """Картинки чека: PNG по абсолютному адресу сайта — почтовые клиенты вырезают встроенный SVG.
+
+    Файлы лежат в apps/orders/static/orders/emails/ и отдаются как /static/ (правило Cloudflare
+    «Hotlink images» касается только cdn.mudaroba.com и proxy-media). В PDF те же адреса
+    читаются с диска — _receipt_local_image.
+    """
+    site = (getattr(settings, "FRONTEND_SITE_URL", "") or getattr(settings, "SITE_URL", "")).rstrip("/")
+    return {name: f"{site}{settings.STATIC_URL}orders/emails/{name}.png" for name in RECEIPT_IMAGES}
+
+
+def _receipt_local_image(url: str) -> bytes | None:
+    """Байты картинки чека для PDF, если url — один из адресов receipt_image_urls(); иначе None."""
+    from django.contrib.staticfiles import finders
+
+    for name, image_url in receipt_image_urls().items():
+        if url == image_url:
+            path = finders.find(f"orders/emails/{name}.png")
+            if path:
+                with open(path, "rb") as image:
+                    return image.read()
+    return None
 
 
 def _deny_receipt_external_resource(url: str, *args, **kwargs):
@@ -391,13 +419,16 @@ def generate_and_save_receipt(order: Order, locale: str = "ru") -> tuple[str | N
             return None, None
         html_string = render_receipt_html(order, locale=locale)
         from weasyprint import HTML  # lazy import — требует системных библиотек Pango/Cairo
-        from weasyprint.urls import URLFetcher
+        from weasyprint.urls import URLFetcher, URLFetcherResponse
 
         class ReceiptURLFetcher(URLFetcher):
-            """Сохраняет запрет ресурсов через актуальный интерфейс WeasyPrint."""
+            """Сеть закрыта: картинки чека (иконки, логотип) берутся с диска, всё остальное запрещено."""
 
             def fetch(self, url, headers=None):
-                return _deny_receipt_external_resource(url)
+                image = _receipt_local_image(url)
+                if image is None:
+                    return _deny_receipt_external_resource(url)
+                return URLFetcherResponse(url, body=image, headers={"Content-Type": "image/png"})
 
         pdf_file = HTML(
             string=html_string,
