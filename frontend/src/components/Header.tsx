@@ -41,7 +41,6 @@ export default function Header() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const [currency, setCurrency] = useState(() => defaultCurrencyForLocale(router.locale))
   const [scrolled, setScrolled] = useState(false)
-  const [isLogoExpanded, setIsLogoExpanded] = useState(false)
   const [isLogoHovered, setIsLogoHovered] = useState(false)
   const [isTouchLogoMode, setIsTouchLogoMode] = useState(false)
   const [avatarLoadFailed, setAvatarLoadFailed] = useState(false)
@@ -51,7 +50,6 @@ export default function Header() {
   const photoSearchInputRef = useRef<HTMLInputElement>(null)
   const currencyRef = useRef<HTMLDivElement>(null)
   const mobileCurrencyRef = useRef<HTMLDivElement>(null)
-  const logoRef = useRef<HTMLAnchorElement>(null)
   const favoritesRefreshedRef = useRef(false)
   const { t } = useTranslation('common')
   const { theme, toggleTheme } = useTheme()
@@ -59,7 +57,8 @@ export default function Header() {
   const prefersReducedMotion = useReducedMotion()
   const currencyOptions = ['RUB', 'USD', 'EUR', 'TRY', 'KZT', 'USDT']
   const logoLetters = 'MUDAROBA'.split('')
-  const isLogoLabelVisible = isTouchLogoMode ? isLogoExpanded : isLogoHovered
+  // На телефоне надпись по нажатию не выезжает: ей нет места, она наезжала на значки (решение владельца 30.11.2026).
+  const isLogoLabelVisible = !isTouchLogoMode && isLogoHovered
   const rawAvatarUrl = user?.avatar_url || user?.avatar
   const profileAvatarUrl = rawAvatarUrl && !avatarLoadFailed
     ? resolveMediaUrl(rawAvatarUrl)
@@ -93,13 +92,7 @@ export default function Header() {
     if (typeof window === 'undefined') return
 
     const mediaQuery = window.matchMedia('(hover: none), (pointer: coarse)')
-    const syncTouchMode = () => {
-      const nextIsTouch = mediaQuery.matches
-      setIsTouchLogoMode(nextIsTouch)
-      if (!nextIsTouch) {
-        setIsLogoExpanded(false)
-      }
-    }
+    const syncTouchMode = () => setIsTouchLogoMode(mediaQuery.matches)
 
     syncTouchMode()
     mediaQuery.addEventListener('change', syncTouchMode)
@@ -185,15 +178,12 @@ export default function Header() {
       if (!isInsideCurrency) {
         setShowCurrencyMenu(false)
       }
-      if (logoRef.current && !logoRef.current.contains(target)) {
-        setIsLogoExpanded(false)
-      }
     }
-    if (showSuggestions || showCurrencyMenu || isLogoExpanded || isMobileSearchOpen) {
+    if (showSuggestions || showCurrencyMenu || isMobileSearchOpen) {
       document.addEventListener('mousedown', handleClickOutside)
       return () => document.removeEventListener('mousedown', handleClickOutside)
     }
-  }, [showSuggestions, showCurrencyMenu, isLogoExpanded, isMobileSearchOpen])
+  }, [showSuggestions, showCurrencyMenu, isMobileSearchOpen])
 
   const goSearch = () => {
     const q = query.trim()
@@ -221,18 +211,7 @@ export default function Header() {
       event.preventDefault()
       setIsMobileSearchOpen(false)
       setShowSuggestions(false)
-      return
     }
-
-    if (!isLogoExpanded) {
-      event.preventDefault()
-      setIsLogoExpanded(true)
-      setShowSuggestions(false)
-      setShowCurrencyMenu(false)
-      return
-    }
-
-    setIsLogoExpanded(false)
   }
 
   const toggleLocale = () => {
@@ -296,7 +275,6 @@ export default function Header() {
         <div className={`flex items-center justify-between gap-3 transition-all duration-300 ${scrolled ? 'py-1.5' : 'py-3'}`}>
           <Link
             href="/"
-            ref={logoRef}
             onClick={handleLogoClick}
             onMouseEnter={() => setIsLogoHovered(true)}
             onMouseLeave={() => setIsLogoHovered(false)}
@@ -378,7 +356,7 @@ export default function Header() {
                 владельца 12.11.2026). На 1024–1279 px у вошедшего пользователя на него и кнопку
                 «Каталог» не хватает места: поле поиска сжимается до нуля. Только CSS: место занято с первой отрисовки, буквы проявляются один
                 раз при открытии страницы (logo-pinned-letter в globals.css) — без сдвига вёрстки
-                и без ожидания framer-motion. На телефоне остаётся подпись по нажатию выше. */}
+                и без ожидания framer-motion. На телефоне надписи нет: нажатие ведёт на главную. */}
             <span
               aria-hidden="true"
               className={`pointer-events-none ml-2.5 hidden items-end whitespace-nowrap [@media(min-width:1280px)_and_(hover:hover)_and_(pointer:fine)]:flex ${isDark ? 'text-slate-50' : 'text-gray-900'}`}
@@ -595,11 +573,10 @@ export default function Header() {
                 aria-hidden={isMobileMenuOpen}
                 className={`flex flex-shrink-0 items-center gap-1 ${isMobileMenuOpen ? 'invisible pointer-events-none' : 'visible pointer-events-auto'}`}
               >
-                {/* Поиск и Список заявки на телефоне — всегда на виду, не только в меню из точек */}
+                {/* Поиск и Список заявки на телефоне — только здесь, в меню из точек их нет (без дублей) */}
                 <button
                   type="button"
                   onClick={() => {
-                    setIsLogoExpanded(false)
                     setShowCurrencyMenu(false)
                     setIsMobileSearchOpen(true)
                   }}
@@ -662,11 +639,6 @@ export default function Header() {
                 isDark={isDark}
                 forceClosed={isMobileSearchOpen}
                 onOpenChange={setIsMobileMenuOpen}
-                onOpenSearch={() => {
-                  setIsLogoExpanded(false)
-                  setShowCurrencyMenu(false)
-                  setIsMobileSearchOpen(true)
-                }}
               />
             </m.div>
           </div>

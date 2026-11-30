@@ -4,7 +4,6 @@ import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next'
 import { AnimatePresence, m } from 'framer-motion'
 import { useTheme } from '../context/ThemeContext'
-import { useCartStore } from '../store/cart'
 import { useFavoritesStore } from '../store/favorites'
 import { getCurrencySymbol } from '../lib/price'
 import styles from './DotMenu.module.css'
@@ -17,7 +16,6 @@ interface DotMenuProps {
   isDark: boolean
   forceClosed?: boolean
   onOpenChange?: (open: boolean) => void
-  onOpenSearch?: () => void
 }
 
 interface MenuCenter {
@@ -28,6 +26,8 @@ interface MenuCenter {
 interface MenuItem {
   key: string
   label: string
+  /** Короткая подпись под кружком: значки без слов были непонятны (владелец, 30.11.2026). */
+  caption: string
   icon: React.ReactNode
   href?: string
   badge?: number
@@ -36,7 +36,8 @@ interface MenuItem {
 }
 
 const currencyOptions = ['RUB', 'USD', 'EUR', 'TRY', 'KZT', 'USDT']
-const ITEM_GAP = 42
+// Шаг между кружками шире кружка: под каждым стоит подпись, «Избранное» — самая длинная.
+const ITEM_GAP = 58
 const ITEM_SIZE = 40
 
 export default function DotMenu({
@@ -47,14 +48,12 @@ export default function DotMenu({
   isDark,
   forceClosed = false,
   onOpenChange,
-  onOpenSearch,
 }: DotMenuProps) {
   const [active, setActive] = useState(false)
   const [showCurrencyChoice, setShowCurrencyChoice] = useState(false)
   const [menuCenter, setMenuCenter] = useState<MenuCenter | null>(null)
   const [isClient, setIsClient] = useState(false)
   const { toggleTheme } = useTheme()
-  const { itemsCount } = useCartStore()
   const { count: favoritesCount } = useFavoritesStore()
   const { t } = useTranslation('common')
   const router = useRouter()
@@ -114,24 +113,13 @@ export default function DotMenu({
     }
   }, [active, closeMenu, updateMenuPosition])
 
+  // Поиска и Списка заявки здесь нет: они всегда на виду в шапке. «Профиль» — только у вошедших:
+  // у гостя в шапке уже есть «Войти» (решение владельца 30.11.2026).
   const menuItems: MenuItem[] = [
-    {
-      key: 'cart',
-      label: t('menu_cart', 'Корзина'),
-      icon: (
-        <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M6 6h15l-1.5 9h-12z" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M6 6l-1-3H3" />
-          <circle cx="9" cy="20" r="1" />
-          <circle cx="18" cy="20" r="1" />
-        </svg>
-      ),
-      href: '/cart',
-      badge: itemsCount,
-    },
     {
       key: 'favorites',
       label: t('menu_favorites', 'Избранное'),
+      caption: t('menu_favorites', 'Избранное'),
       icon: (
         <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
@@ -140,19 +128,21 @@ export default function DotMenu({
       href: '/favorites',
       badge: favoritesCount,
     },
-    {
+    ...(user ? [{
       key: 'profile',
       label: t('header_profile', 'Профиль'),
+      caption: t('header_profile', 'Профиль'),
       icon: (
         <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
         </svg>
       ),
-      href: user ? '/profile' : '/auth?next=/profile',
-    },
+      href: '/profile',
+    }] : []),
     {
       key: 'currency',
       label: t('currency', 'Валюта'),
+      caption: t('currency', 'Валюта'),
       icon: <CurrencySign code={currency} />,
       isCurrency: true,
       onClick: () => setShowCurrencyChoice((value) => !value),
@@ -160,34 +150,26 @@ export default function DotMenu({
     {
       key: 'language',
       label: t('language', 'Язык'),
+      caption: t('language', 'Язык'),
       icon: <LanguageFlag locale={router.locale || 'en'} />,
       onClick: onToggleLocale,
     },
     {
+      // Значок и подпись — тема, которая включится по нажатию: днём луна «Тёмная», ночью солнце «Светлая».
       key: 'theme',
-      label: isDark ? t('theme_dark_title', 'Тёмная тема') : t('theme_light_title', 'Светлая тема'),
+      label: isDark ? t('theme_enable_light', 'Включить светлую тему') : t('theme_enable_dark', 'Включить тёмную тему'),
+      caption: isDark ? t('theme_light', 'Светлая') : t('theme_dark', 'Тёмная'),
       icon: isDark ? (
-        <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M21 12.79A9 9 0 0 1 11.21 3 7 7 0 1 0 21 12.79Z" />
-        </svg>
-      ) : (
         <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="12" cy="12" r="4" />
           <path d="M12 2v2m0 16v2m10-10h-2M4 12H2m15.536-7.536-1.414 1.414M7.879 16.121 6.465 17.535m12.071 0-1.414-1.414M7.879 7.879 6.465 6.465" />
         </svg>
-      ),
-      onClick: toggleTheme,
-    },
-    {
-      key: 'search',
-      label: t('search_open', 'Открыть поиск'),
-      icon: (
-        <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <circle cx="11" cy="11" r="7" />
-          <path d="m16 16 5 5" strokeLinecap="round" />
+      ) : (
+        <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M21 12.79A9 9 0 0 1 11.21 3 7 7 0 1 0 21 12.79Z" />
         </svg>
       ),
-      onClick: onOpenSearch,
+      onClick: toggleTheme,
     },
   ]
 
@@ -211,7 +193,7 @@ export default function DotMenu({
   const getItemOffset = (index: number) => {
     const isLastItem = index === menuItems.length - 1
     if (isClient && window.innerWidth < 360 && isLastItem) {
-      return { x: -ITEM_GAP, y: 48 }
+      return { x: -ITEM_GAP, y: 64 }
     }
     return { x: -ITEM_GAP * (index + 1), y: 0 }
   }
@@ -262,6 +244,7 @@ export default function DotMenu({
                     <span className={styles.badge}>{item.badge > 99 ? '99+' : item.badge}</span>
                   )}
                 </button>
+                <span className={styles.caption} aria-hidden="true">{item.caption}</span>
               </m.div>
             )
           })}
@@ -276,7 +259,7 @@ export default function DotMenu({
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               className={styles.currencyPanel}
               style={{
-                top: menuCenter.y + 30,
+                top: menuCenter.y + 46,
                 left: currencyPanelLeft,
                 width: currencyPanelWidth,
               }}

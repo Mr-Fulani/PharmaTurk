@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useTranslation } from 'next-i18next'
 import { getSingleFlight } from '../lib/api'
-import { getPlaceholderImageUrl, resolveMediaUrl } from '../lib/media'
+import { getPlaceholderImageUrl, resolveMediaUrl, withListingImageMaxWidth } from '../lib/media'
 import { buildProductUrl } from '../lib/urls'
 import { getLocalizedProductName, ProductTranslation } from '../lib/i18n'
 import { formatPrice, getCurrencySymbol, parsePriceWithCurrency } from '../lib/price'
@@ -56,19 +56,22 @@ export default function MedicineReferenceBlock() {
                 href={buildProductUrl('medicines', medicine.slug)}
                 className="flex flex-col gap-2 rounded-[var(--card-radius)] border border-[var(--border)] bg-[var(--card-bg)] p-2 transition-colors duration-200 hover:border-[var(--accent)]"
               >
-                <div className="aspect-[4/3] overflow-hidden rounded-[calc(var(--card-radius)-4px)] bg-gray-100/50">
+                {/* Как в карточках каталога: рамка 4:5 и фото на всю рамку (object-cover). Фото упаковок
+                    вертикальные (3:4), в прежней рамке 4:3 по бокам оставались пустые поля. Белая подложка —
+                    в цвет фона самих фото. Картинка — уменьшенная копия (max_width), а не исходник 3072 px. */}
+                <div className="aspect-[4/5] overflow-hidden rounded-[calc(var(--card-radius)-4px)] bg-white">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={
-                      (medicine.main_image_url ? resolveMediaUrl(medicine.main_image_url) : null) ||
+                      (medicine.main_image_url ? withListingImageMaxWidth(resolveMediaUrl(medicine.main_image_url)) : null) ||
                       getPlaceholderImageUrl({ type: 'product', id: medicine.id })
                     }
                     alt={name}
                     loading="lazy"
                     decoding="async"
                     width={400}
-                    height={300}
-                    className="h-full w-full object-contain"
+                    height={500}
+                    className="h-full w-full object-cover"
                   />
                 </div>
                 <div className="flex flex-1 flex-col px-1 pb-1">
