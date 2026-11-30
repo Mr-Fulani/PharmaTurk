@@ -136,7 +136,7 @@ def test_edit_form_client_status_change_still_notifies_without_processing_log(rf
             patch("apps.orders.admin.transaction.on_commit", side_effect=lambda fn: fn()):
         _admin().save_model(_request(rf, me), obj, form, change=True)
 
-    delay.assert_called_once_with(order.pk)
+    delay.assert_called_once_with(order.pk, Order.OrderStatus.PROCESSING)
     assert not order.processing_events.exists()
 
 

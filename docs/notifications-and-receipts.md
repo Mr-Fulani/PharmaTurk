@@ -313,9 +313,24 @@ SMTP/API-провайдером и Telegram:
 - **Смена статуса менеджером в админке** (`OrderAdmin.save_model` → `notify_order_status_changed`):
   клиенту уходит сообщение в Telegram (если включены `telegram_notifications` и есть
   `telegram_id`) и на email (если `email_notifications`). Тексты — `build_order_status_message`
-  (ru/en по `user.language`): «Ожидает оплаты» (сумма подтверждена), «В обработке»,
+  (ru/en: язык оформления заявки `Order.locale`, если пуст — `user.language`, иначе русский; так же
+  выбирается язык темы письма): «Ожидает оплаты» (сумма подтверждена), «В обработке»,
   «Отправлен» (+ `tracking_number`/`tracking_url`), «Доставлен» (+ просьба об отзыве со
   ссылкой на `/testimonials?action=add`), «Отменён». Для «Новый»/«Оплачен» сообщения нет.
+  - В задачу передаётся статус, который поставил менеджер (`notify_order_status_changed(order_id,
+    status)`). Если до отправки статус сменили ещё раз, устаревший текст не уходит — уйдёт
+    сообщение о новом статусе.
+  - Telegram отправляется один раз, без повторов. Письмо — отдельная задача
+    `send_order_status_email` со своими повторами (3 раза), поэтому ошибка почты не шлёт
+    Telegram заново.
+  - Письмо идёт тем же путём, что и чек (`_send_email_with_ipv4_fallback`: API-провайдер, на
+    проде Resend, иначе SMTP с запасным IPv4). До 30.11.2026 оно шло прямым SMTP, а с сервера
+    smtp.gmail.com:465 недоступен (`Network is unreachable`).
+  - В журнал celeryworker пишется, что стало с Telegram, без токена и `chat_id`:
+    `Order <номер> status notification: Telegram sent / not sent / skipped, notifications off /
+    skipped, account not linked / skipped, guest request`, пропуск статуса без текста или
+    устаревшего, отправка или пропуск письма. При отказе Telegram пишется его описание
+    (`Telegram send failed: HTTP 400 Bad Request: chat not found`).
 - **Отметка «Обработка» и ответственный** (внутренние, для менеджеров) клиенту ничего не
   шлют и клиентский «Статус» не меняют — [ORDER_PROCESSING.md](ORDER_PROCESSING.md).
 - **Брошенная заявка** (`orders.remind_abandoned_carts`, ежечасно): до двух напоминаний

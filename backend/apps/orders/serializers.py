@@ -1889,30 +1889,20 @@ class OrderItemSerializer(serializers.ModelSerializer):
         return _resolve_variant_translations(product)
     
     def get_product_image_url(self, obj):
-        """Получение URL изображения товара"""
+        """Фото товара по правилу карточки сайта: главное фото → галерея → запись раздела (лекарства…) → варианты.
+
+        Без запроса на позицию — при предзагрузке order_items_photo_prefetches() во views.
+        """
         if not obj.product:
             return None
-        
-        product = obj.product
-        # Сначала проверяем main_image
-        if product.main_image:
-            return product.main_image
-        
-        # Затем ищем главное изображение в связанных изображениях
+        from apps.catalog.admin_links import product_photo_url
+
         try:
-            from apps.catalog.models import ProductImage
-            main_img = product.images.filter(is_main=True).first()
-            if main_img:
-                return main_img.image_url
-            
-            # Если нет главного, берем первое изображение
-            first_img = product.images.first()
-            if first_img:
-                return first_img.image_url
+            url = product_photo_url(obj.product)
         except Exception as exc:
-            _log_fallback("order_item.image", product, exc)
-        
-        return None
+            _log_fallback("order_item.image", obj.product, exc)
+            return None
+        return _resolve_media_url(url, self.context.get('request')) if url else None
 
     def get_product_video_url(self, obj):
         """URL главного видео товара для позиции заказа."""

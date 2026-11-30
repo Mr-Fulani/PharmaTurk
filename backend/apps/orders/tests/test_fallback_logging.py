@@ -277,9 +277,10 @@ class OrderMoneyFallbackTests(SerializerCase):
         self.assert_logged(cm, "order_item.price", "order_item.total")
 
     def test_order_item_image_failure_returns_no_image(self):
-        product = _product(images=SimpleNamespace(filter=_broken))
+        product = _product()
 
-        with self.assertLogs(SERIALIZER_LOG, "WARNING") as cm:
+        with patch("apps.catalog.admin_links.product_photo_url", side_effect=_broken), \
+                self.assertLogs(SERIALIZER_LOG, "WARNING") as cm:
             self.assertIsNone(
                 OrderItemSerializer().get_product_image_url(SimpleNamespace(pk=4, product=product))
             )
