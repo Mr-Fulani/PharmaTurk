@@ -2,31 +2,104 @@
 
 Только на странице доменной записи есть свои панели раздела — например, у лекарства
 «Наличие и цена: проверка по источникам» (docs/DRUG_CHECK.md).
+
+Здесь же фото товара для превью в админке (product_photo_url) — по правилу карточки сайта.
 """
 from django.db.models import Prefetch
 from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html
 
-from .domain_sync import domain_models
+from .admin_media import resolve_media_url
+from .domain_sync import _GALLERY_RELATIONS, _VARIANT_RELATIONS, _child_relation, domain_models
 
 
 def _accessor(model) -> str:
     return model._meta.get_field("base_product").remote_field.get_accessor_name()
 
 
-def domain_record_prefetches(product_path: str = "", product_types=None) -> list:
+def _photo_lookups(model) -> list:
+    """Связи записи, из которых берётся фото: галерея, варианты (цвета) и их галереи."""
+    lookups = []
+    gallery = _child_relation(model, _GALLERY_RELATIONS)
+    if gallery:
+        lookups.append(gallery[0])
+    variants = _child_relation(model, _VARIANT_RELATIONS)
+    if variants:
+        lookups.append(variants[0])
+        if _child_relation(variants[1], ("images",)):
+            lookups.append(f"{variants[0]}__images")
+    return lookups
+
+
+def _record_queryset(model, with_photos: bool):
+    if not with_photos:
+        return model.objects.only("pk", "base_product_id")
+    names = {field.name for field in model._meta.concrete_fields}
+    photo_fields = [name for name in ("main_image", "main_image_file") if name in names]
+    return model.objects.only("pk", "base_product_id", *photo_fields).prefetch_related(*_photo_lookups(model))
+
+
+def domain_record_prefetches(product_path: str = "", product_types=None, with_photos: bool = False) -> list:
     """Предзагрузка доменных записей для product_admin_url: по запросу на тип, а не на строку списка.
 
     product_path — путь до товара от модели списка («product» для позиции заказа).
     product_types — только эти типы товаров (по умолчанию все).
+    with_photos — вместе с главным фото, галереей и вариантами записи (для product_photo_url).
     """
     prefix = f"{product_path}__" if product_path else ""
     wanted = None if product_types is None else {str(value or "").replace("-", "_") for value in product_types}
     return [
-        Prefetch(f"{prefix}{_accessor(model)}", queryset=model.objects.only("pk", "base_product_id"))
+        Prefetch(f"{prefix}{_accessor(model)}", queryset=_record_queryset(model, with_photos))
         for product_type, model in domain_models().items()
         if wanted is None or product_type in wanted
     ]
+
+
+def _first_gallery_photo(rows) -> str:
+    """Картинка «главная», иначе первая по порядку; строки только с видео пропускаются."""
+    urls = [(getattr(row, "is_main", False), resolve_media_url(row, "image_file", "image_url")) for row in rows]
+    urls = [(is_main, url) for is_main, url in urls if url]
+    return next((url for is_main, url in urls if is_main), urls[0][1] if urls else "")
+
+
+def record_photo_url(record) -> str:
+    """Фото одной записи (Product, доменная запись, вариант): главное фото, иначе галерея,
+    иначе первый активный вариант (цвет) с фото. Связи читаются через .all() — из предзагрузки."""
+    if record is None:
+        return ""
+    url = resolve_media_url(record, "main_image_file", "main_image")
+    if url:
+        return url
+    gallery = _child_relation(type(record), _GALLERY_RELATIONS)
+    if gallery:
+        url = _first_gallery_photo(getattr(record, gallery[0]).all())
+        if url:
+            return url
+    variants = _child_relation(type(record), _VARIANT_RELATIONS)
+    if variants:
+        for variant in getattr(record, variants[0]).all():
+            if getattr(variant, "is_active", True):
+                url = record_photo_url(variant)
+                if url:
+                    return url
+    return ""
+
+
+def product_photo_url(product) -> str:
+    """Фото товара для превью в админке — по правилу карточки сайта
+    (ProductSerializer.get_main_image_url): главное фото товара → его галерея → главное фото
+    записи раздела (лекарства, БАДы, обувь…) → её галерея → варианты (цвета).
+
+    Без запросов на строку списка — при предзагрузке product__images и
+    domain_record_prefetches(..., with_photos=True).
+    """
+    if product is None:
+        return ""
+    url = record_photo_url(product)
+    if url:
+        return url
+    model = domain_models().get(str(product.product_type or "").replace("-", "_"))
+    return record_photo_url(getattr(product, _accessor(model), None)) if model else ""
 
 
 def product_admin_url(product) -> str:

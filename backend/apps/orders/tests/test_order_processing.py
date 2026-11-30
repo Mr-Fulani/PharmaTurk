@@ -339,6 +339,7 @@ def test_processing_labels_keep_old_values_under_new_names():
         "price_sent": "Назвали цену — ждём решения",
         "agreed": "Клиент согласен — ждём оплату",
         "paid": "Оплачено — закупаем",
+        "purchased": "Закупили — ждём отправки",
         "shipped": "Отправлено",
         "done": "Завершена",
         "cancelled": "Не состоялась",
@@ -356,6 +357,13 @@ def test_stages_migration_changes_schema_only():
     migration = importlib.import_module("apps.orders.migrations.0023_order_processing_stages")
     kinds = {type(operation) for operation in migration.Migration.operations}
     assert kinds == {migrations.AddField, migrations.AlterField}
+
+
+def test_purchased_step_migration_changes_choices_only():
+    from django.db import migrations
+
+    migration = importlib.import_module("apps.orders.migrations.0028_order_processing_purchased")
+    assert {type(operation) for operation in migration.Migration.operations} == {migrations.AlterField}
 
 
 def test_processing_is_not_in_public_order_api():
@@ -379,7 +387,7 @@ def test_open_filter_covers_every_step_before_closed_ones(rf):
     assert numbers() == [orders[status].number for status in PS]  # порядок списка — ход заявки
     closed = {orders[PS.DONE].number, orders[PS.CANCELLED].number}
     assert set(numbers({"processing": "open"})) == {o.number for o in orders.values()} - closed
-    for status in (PS.PRICE_SENT, PS.AGREED, PS.PAID, PS.SHIPPED):
+    for status in (PS.PRICE_SENT, PS.AGREED, PS.PAID, PS.PURCHASED, PS.SHIPPED):
         assert numbers({"processing": status}) == [orders[status].number]
 
 
@@ -390,7 +398,7 @@ def test_new_step_actions_set_status_and_log(rf):
     admin = _admin()
     steps = [
         ("mark_price_sent", PS.PRICE_SENT), ("mark_agreed", PS.AGREED), ("mark_paid", PS.PAID),
-        ("mark_shipped", PS.SHIPPED), ("mark_done", PS.DONE),
+        ("mark_purchased", PS.PURCHASED), ("mark_shipped", PS.SHIPPED), ("mark_done", PS.DONE),
     ]
 
     with patch("apps.orders.admin.notify_order_status_changed.delay") as delay:
@@ -490,7 +498,7 @@ def test_stale_mark_covers_waiting_steps_but_not_shipped_or_closed():
         order.refresh_from_db()
         return order
 
-    for status in (PS.IN_PROGRESS, PS.WAITING_CLIENT, PS.PRICE_SENT, PS.AGREED, PS.PAID):
+    for status in (PS.IN_PROGRESS, PS.WAITING_CLIENT, PS.PRICE_SENT, PS.AGREED, PS.PAID, PS.PURCHASED):
         assert stale_for(aged(status)) is not None, status
         assert stale_for(_order(processing_status=status)) is None, status  # свежая не висит
     for status in (PS.SHIPPED, PS.DONE, PS.CANCELLED):

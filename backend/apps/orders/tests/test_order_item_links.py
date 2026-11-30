@@ -112,7 +112,8 @@ def test_item_list_has_no_query_per_row(rf):
     assert len(rows) == 4
     assert html.count("/admin/catalog/medicineproduct/") == 2
     # позиции с заказом и товаром + фото галерей + по запросу на раздел каталога, не на строку
-    assert len(queries) == 2 + len(domain_models())
+    # + галереи найденных записей разделов (лекарства, БАДы) — для фото позиции
+    assert len(queries) == 2 + len(domain_models()) + 2
 
 
 @pytest.mark.django_db
@@ -175,7 +176,8 @@ def test_inline_has_no_query_per_item(rf):
 
     assert len(rows) == 4
     # позиции с товаром + фото галерей + по запросу на раздел каталога, не на позицию
-    assert len(queries) == 2 + len(domain_models())
+    # + галерея найденных записей лекарств — для фото позиции
+    assert len(queries) == 2 + len(domain_models()) + 1
 
 
 @pytest.mark.django_db
@@ -384,7 +386,8 @@ def test_items_summary_shows_three_and_more_without_query_per_order(rf):
         rows = [str(admin.items_summary(o)) for o in admin.get_queryset(request)]
 
     # заказы + позиции с товаром + фото галерей + переводы названий (для английского черновика)
-    assert len(queries) == 4
+    # + галерея лекарств (запись пришла с позицией) + записи остальных разделов — для фото позиции
+    assert len(queries) == 4 + 1 + (len(domain_models()) - 1)
     html = rows[0]
     assert "Позиция 0 ×1" in html and "Позиция 2 ×3" in html and "Позиция 3" not in html
     assert "+2" in html

@@ -10,7 +10,7 @@ from .models import (
 from .admin_base import AIStatusFilter, RunAIActionMixin, ShadowProductCleanupAdminMixin
 from .admin import activate_variants, deactivate_variants, PRODUCT_CATEGORY_HELP, ProductAttributeValueInline
 from .admin_variant_ai import VariantAIAdminMixin
-from .admin_media import AdminMediaHelpTextMixin, resolve_media_url, render_media_preview
+from .admin_media import AdminMediaHelpTextMixin, main_media_preview_html, resolve_media_url, render_media_preview
 
 class CategoryFieldFilterMixin:
     category_field_name: str | None = None
@@ -134,7 +134,7 @@ class IslamicClothingVariantAdmin(AdminMediaHelpTextMixin, VariantAIAdminMixin, 
     def main_media_preview(self, obj):
         if not obj:
             return _("Нет медиа")
-        return render_media_preview(resolve_media_url(obj, 'main_image_file', 'main_image'))
+        return main_media_preview_html(obj, resolve_media_url(obj, 'main_image_file', 'main_image'))
 
 
 @admin.register(IslamicClothingProduct)
@@ -227,4 +227,4 @@ class IslamicClothingProductAdmin(AdminMediaHelpTextMixin, ShadowProductCleanupA
             return _("Нет медиа")
         image_url = resolve_media_url(obj, 'main_image_file', 'main_image')
         video_url = resolve_media_url(obj, 'main_video_file', 'video_url')
-        return render_media_preview(image_url or video_url)
+        return main_media_preview_html(obj, image_url or video_url)

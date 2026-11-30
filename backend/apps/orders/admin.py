@@ -15,8 +15,9 @@ from django.utils.html import format_html, format_html_join
 from django.utils.text import Truncator
 from django.utils.translation import gettext_lazy as _
 
-from apps.catalog.admin_links import admin_button, domain_record_prefetches, product_admin_url
-from apps.catalog.admin_media import render_media_preview, resolve_media_url
+from apps.catalog.admin_links import admin_button, domain_record_prefetches, product_admin_url, product_photo_url
+from apps.catalog.admin_media import render_media_preview
+from apps.catalog.domain_sync import domain_models
 from apps.catalog.services.product_resolve import build_canonical_path
 from apps.users.models import User
 
@@ -46,7 +47,22 @@ from .tasks import notify_order_status_changed
 logger = logging.getLogger(__name__)
 
 
-class CartItemInline(admin.TabularInline):
+class ProductPreviewMixin:
+    """Фото товара позиции (заказа или Списка) — как на карточке сайта: главное фото, иначе галерея,
+    с учётом раздела (product_photo_url). Без запроса на строку при предзагрузке PRODUCT_PHOTO_PREFETCH."""
+
+    @admin.display(description=_('Фото'))
+    def item_preview(self, obj):
+        url = product_photo_url(obj.product) if obj and obj.product_id else ''
+        return render_media_preview(url, max_width=60, max_height=60) if url else '—'
+
+
+def product_photo_prefetch(product_path='product'):
+    """Предзагрузка для product_photo_url: галерея товара и записи разделов с фото."""
+    return (f'{product_path}__images', *domain_record_prefetches(product_path, with_photos=True))
+
+
+class CartItemInline(ProductPreviewMixin, admin.TabularInline):
     """Инлайн для позиций корзины."""
     # Без поиска по вводу каждая строка строит список из всего каталога (504 и 2 ГБ памяти).
     autocomplete_fields = ("product",)
@@ -54,6 +70,7 @@ class CartItemInline(admin.TabularInline):
     model = CartItem
     extra = 0
     readonly_fields = (
+        "item_preview",
         "price",
         "currency",
         "source_offer",
@@ -63,6 +80,7 @@ class CartItemInline(admin.TabularInline):
         "updated_at",
     )
     fields = (
+        "item_preview",
         "product",
         "chosen_size",
         "quantity",
@@ -72,6 +90,9 @@ class CartItemInline(admin.TabularInline):
         "verification_status",
         "source_checked_at",
     )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("product").prefetch_related(*product_photo_prefetch())
 
 
 @admin.register(Cart)
@@ -255,11 +276,12 @@ class CartReminderLogAdmin(admin.ModelAdmin):
 
 
 @admin.register(CartItem)
-class CartItemAdmin(admin.ModelAdmin):
+class CartItemAdmin(ProductPreviewMixin, admin.ModelAdmin):
     """Админка для позиций корзины."""
     autocomplete_fields = ("cart", "product")
 
     list_display = (
+        "item_preview",
         "cart",
         "product",
         "chosen_size",
@@ -275,6 +297,7 @@ class CartItemAdmin(admin.ModelAdmin):
     search_fields = ("cart__user__email", "product__name")
     ordering = ("-created_at",)
     readonly_fields = (
+        "item_preview",
         "price",
         "currency",
         "source_offer",
@@ -297,29 +320,16 @@ class CartItemAdmin(admin.ModelAdmin):
         "updated_at",
     )
 
-
-def _item_image_url(product) -> str:
-    """Главное фото товара, иначе главное/первое из галереи (images предзагружены)."""
-    url = resolve_media_url(product, 'main_image_file', 'main_image')
-    if url:
-        return url
-    images = list(product.images.all())
-    image = next((i for i in images if i.is_main), images[0] if images else None)
-    return resolve_media_url(image, 'image_file', 'image_url') if image else ''
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("product").prefetch_related(*product_photo_prefetch())
 
 
 def _new_tab_link(url: str, label):
     return format_html('<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>', url, label)
 
 
-class OrderItemLinksMixin:
+class OrderItemLinksMixin(ProductPreviewMixin):
     """Превью товара и кнопки «карточка в админке / на сайте / у продавца» для позиций заказа."""
-
-    @admin.display(description=_('Фото'))
-    def item_preview(self, obj):
-        product = obj.product if obj else None
-        url = _item_image_url(product) if product else ''
-        return render_media_preview(url, max_width=60, max_height=60) if url else '—'
 
     @admin.display(description=_('Ссылки'))
     def item_links(self, obj):
@@ -389,7 +399,7 @@ class OrderItemInline(OrderItemLinksMixin, admin.TabularInline):
         return (
             super().get_queryset(request)
             .select_related('product')
-            .prefetch_related('product__images', *domain_record_prefetches('product'))
+            .prefetch_related(*product_photo_prefetch())
         )
 
 
@@ -397,7 +407,7 @@ PS = Order.ProcessingStatus
 # Порядок в списке по умолчанию: сначала то, что ждёт менеджера
 PROCESSING_RANK = {
     PS.NEW: 0, PS.IN_PROGRESS: 1, PS.WAITING_CLIENT: 2, PS.PRICE_SENT: 3, PS.AGREED: 4, PS.PAID: 5,
-    PS.SHIPPED: 6, PS.DONE: 7, PS.CANCELLED: 8,
+    PS.PURCHASED: 6, PS.SHIPPED: 7, PS.DONE: 8, PS.CANCELLED: 9,
 }
 CLOSED_PROCESSING = (PS.DONE, PS.CANCELLED)
 OPEN_PROCESSING = tuple(status for status in PS if status not in CLOSED_PROCESSING)
@@ -409,6 +419,7 @@ PROCESSING_COLORS = {
     PS.PRICE_SENT: ('#cff4fc', '#055160'),
     PS.AGREED: ('#e0cffc', '#3d0a91'),
     PS.PAID: ('#ffe5d0', '#653208'),
+    PS.PURCHASED: ('#f7d6e6', '#6b1d42'),
     PS.SHIPPED: ('#d2f4ea', '#0a3622'),
     PS.DONE: ('#d1e7dd', '#0f5132'),
     PS.CANCELLED: ('#e2e3e5', '#41464b'),
@@ -484,7 +495,7 @@ class AssignedToFilter(admin.SimpleListFilter):
 # владелец числа не называл.
 NEW_STALE_AFTER = timedelta(hours=24)
 IN_PROGRESS_STALE_AFTER = timedelta(days=3)
-STALE_WITHOUT_CHANGES = (PS.IN_PROGRESS, PS.WAITING_CLIENT, PS.PRICE_SENT, PS.AGREED, PS.PAID)
+STALE_WITHOUT_CHANGES = (PS.IN_PROGRESS, PS.WAITING_CLIENT, PS.PRICE_SENT, PS.AGREED, PS.PAID, PS.PURCHASED)
 
 # Сколько позиций показывать в колонке «Состав», остальные — «+N»
 ITEMS_SHOWN = 3
@@ -617,7 +628,7 @@ class OrderAdmin(admin.ModelAdmin):
     )
     actions = (
         'take_in_work', 'mark_waiting_client', 'mark_price_sent', 'mark_agreed', 'mark_paid',
-        'mark_shipped', 'mark_done',
+        'mark_purchased', 'mark_shipped', 'mark_done',
     )
     # Числа у каждой закладки фильтров: сколько заявок в каждой отметке и по каждой причине
     # (с учётом остальных выбранных фильтров, например «Дата создания»)
@@ -809,7 +820,13 @@ class OrderAdmin(admin.ModelAdmin):
         # колонке «Состав» одним запросом на страницу
         items = (
             OrderItem.objects.select_related('product__medicine_item')
-            .prefetch_related('product__images', 'product__translations')
+            .prefetch_related(
+                'product__images', 'product__translations', 'product__medicine_item__gallery_images',
+                # Лекарство уже пришло с select_related; остальные разделы — по запросу на тип
+                *domain_record_prefetches(
+                    'product', product_types=set(domain_models()) - {'medicines'}, with_photos=True,
+                ),
+            )
             .order_by('pk')
         )
         return (
@@ -862,7 +879,7 @@ class OrderAdmin(admin.ModelAdmin):
             return '—'
         rows = []
         for item in items[:ITEMS_SHOWN]:
-            url = _item_image_url(item.product) if item.product else ''
+            url = product_photo_url(item.product) if item.product_id else ''
             thumb = format_html(
                 '<img src="{}" alt="" style="width:32px;height:32px;object-fit:cover;border-radius:4px;">', url,
             ) if url else format_html('<span style="display:inline-block;width:32px;"></span>')
@@ -947,6 +964,10 @@ class OrderAdmin(admin.ModelAdmin):
     @admin.action(description=_('Отметить: оплачено — закупаем'), permissions=['change'])
     def mark_paid(self, request, queryset):
         self._run_processing_action(request, queryset, PS.PAID)
+
+    @admin.action(description=_('Отметить: закупили — ждём отправки'), permissions=['change'])
+    def mark_purchased(self, request, queryset):
+        self._run_processing_action(request, queryset, PS.PURCHASED)
 
     @admin.action(description=_('Отметить: отправлено'), permissions=['change'])
     def mark_shipped(self, request, queryset):
@@ -1035,7 +1056,7 @@ class OrderItemAdmin(OrderItemLinksMixin, admin.ModelAdmin):
         return (
             super().get_queryset(request)
             .select_related('order', 'product')
-            .prefetch_related('product__images', *domain_record_prefetches('product'))
+            .prefetch_related(*product_photo_prefetch())
         )
 
 
