@@ -47,10 +47,11 @@
 намеренно запрещает любые внешние ресурсы; это ограничивает SSRF и сетевые
 зависания WeasyPrint. Стили чека встроены в шаблон.
 
-Логотип-полумесяц и иконки Telegram, WhatsApp, Instagram — PNG
+Логотип сайта (печать с пальмой) и иконки Telegram, WhatsApp, Instagram — PNG
 (`backend/apps/orders/static/orders/emails/{logo,telegram,whatsapp,instagram}.png`, 2× размера
-показа, круг фона внутри картинки). До 30.11.2026 они были встроенным SVG, а Gmail и другие
-почтовые клиенты SVG вырезают: в письме оставались пустые кружки.
+показа, у иконок круг фона внутри картинки). `logo.png` собирает `docs/images/logo-seal/build_logo.py`
+([README](images/logo-seal/README.md)). До 30.11.2026 в шапке был золотой полумесяц, а иконки —
+встроенный SVG; Gmail и другие почтовые клиенты SVG вырезают, в письме оставались пустые кружки.
 
 - В письме — абсолютный адрес сайта: `https://mudaroba.com/static/orders/emails/….png`
   (`receipt_image_urls()` в `apps/orders/services.py`, сайт из `FRONTEND_SITE_URL`). `/static/`

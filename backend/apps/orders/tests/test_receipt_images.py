@@ -51,6 +51,18 @@ def test_pdf_reads_only_receipt_images_from_disk(url):
     assert _receipt_local_image(url) is None
 
 
+def test_receipt_header_shows_site_seal_logo():
+    """В шапке — печать сайта (docs/images/logo-seal), а не прежний полумесяц."""
+    from django.contrib.staticfiles import finders
+    from PIL import Image
+
+    with Image.open(finders.find("orders/emails/logo.png")) as logo:
+        assert logo.size == (112, 112)
+        red, green, blue, _alpha = logo.convert("RGBA").getpixel((56, 20))
+        assert red > 2 * green and red > 2 * blue  # красный сургуч у верхнего края, не золото
+    assert 'width="56" height="56" alt="Mudaroba"' in render_receipt_html(None, PAYLOAD)
+
+
 def test_long_amounts_do_not_break_inside_number():
     html = render_receipt_html(None, PAYLOAD)
 
