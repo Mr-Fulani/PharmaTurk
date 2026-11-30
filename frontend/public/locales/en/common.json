@@ -597,6 +597,8 @@
   "theme_light": "Light",
   "theme_dark_title": "Dark theme",
   "theme_light_title": "Light theme",
+  "theme_enable_light": "Switch to light theme",
+  "theme_enable_dark": "Switch to dark theme",
   "language": "Language",
   "categories_catalog": "Catalog",
   "categories_title": "Product Categories",

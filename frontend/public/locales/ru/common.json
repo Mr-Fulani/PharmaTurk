@@ -598,6 +598,8 @@
   "theme_light": "Светлая",
   "theme_dark_title": "Тёмная тема",
   "theme_light_title": "Светлая тема",
+  "theme_enable_light": "Включить светлую тему",
+  "theme_enable_dark": "Включить тёмную тему",
   "language": "Язык",
   "categories_catalog": "Каталог",
     "products_found": "НАЙДЕНО ТОВАРОВ",
