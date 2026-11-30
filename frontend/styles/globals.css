@@ -485,6 +485,18 @@ input, textarea, select {
   font-family: var(--font-plain);
 }
 
+/* iOS Safari увеличивает страницу при фокусе на поле со шрифтом меньше 16px и не возвращает
+   масштаб (жалоба владельца 30.11.2026 на строку поиска). На телефоне и сенсорном экране у всех
+   полей ввода 16px; !important — поверх text-sm/text-xs у отдельных полей. Масштаб страницы
+   (maximum-scale, user-scalable) не трогаем: он нужен людям со слабым зрением. */
+@media (max-width: 767px), (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'], [type='button'], [type='submit'], [type='reset'], [type='image'], [type='hidden']),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 
 /* Единый кремовый текст и тёплый ховер ссылок */
