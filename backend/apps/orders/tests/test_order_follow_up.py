@@ -185,3 +185,30 @@ def test_telegram_result_is_logged_without_secrets(settings, caplog):
     assert "chat not found" in caplog.text
     assert f"Order {order.number} status notification: Telegram not sent" in caplog.text
     assert "secret-token" not in caplog.text and "987654321" not in caplog.text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("order_locale", "user_language", "expected"),
+    [("ru", "en", "ru"), ("en", "ru", "en"), ("", "en", "en"), ("", "", "ru")],
+)
+def test_status_message_language_follows_order_then_profile(settings, order_locale, user_language, expected):
+    """Язык уведомления: язык оформления заявки, иначе язык профиля, иначе русский — Telegram, письмо и тема."""
+    from apps.orders.tasks import notify_order_status_changed
+
+    settings.TELEGRAM_BOT_TOKEN = "token"
+    user = _user(telegram_id="777", telegram_notifications=True, language=user_language)
+    order = _order(user, status=Order.OrderStatus.SHIPPED, locale=order_locale)
+    with patch("apps.orders.tasks.requests.post", return_value=SimpleNamespace(ok=True, status_code=200)) as post, \
+            patch("apps.orders.tasks._send_email_with_ipv4_fallback") as send, \
+            patch("apps.orders.tasks.send_order_status_email.delay", side_effect=_run_email):
+        notify_order_status_changed.run(order.pk, Order.OrderStatus.SHIPPED)
+
+    telegram = post.call_args.kwargs["json"]["text"]
+    message = send.call_args.args[0]
+    if expected == "ru":
+        assert "отправлен" in telegram and "отправлен" in message.body
+        assert message.subject == f"Заказ {order.number}: новый статус"
+    else:
+        assert "has been shipped" in telegram and "has been shipped" in message.body
+        assert message.subject == f"Order {order.number}: status update"

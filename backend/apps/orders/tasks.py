@@ -1150,7 +1150,12 @@ def _site_url() -> str:
     return getattr(settings, "FRONTEND_SITE_URL", "") or getattr(settings, "SITE_URL", "")
 
 
-def _user_locale(user) -> str:
+def _order_locale(order) -> str:
+    """Язык сообщений о заявке: язык оформления заявки, иначе язык профиля, иначе русский."""
+    locale = (getattr(order, "locale", "") or "").lower()[:2]
+    if locale in ("ru", "en"):
+        return locale
+    user = order.user
     return "en" if (getattr(user, "language", "") or "").lower().startswith("en") else "ru"
 
 
@@ -1198,7 +1203,7 @@ def _status_message_target(order_id: int, status: str | None):
         # Менеджер успел сменить статус ещё раз: о нём уйдёт своё уведомление, устаревшее не шлём
         logger.info("Order %s status notification skipped: status %s is outdated (now %s)", order.number, status, order.status)
         return None, None
-    text = build_order_status_message(order, _user_locale(order.user))
+    text = build_order_status_message(order, _order_locale(order))
     if not text:
         logger.info("Order %s status notification skipped: no client message for status %s", order.number, order.status)
         return None, None
@@ -1242,7 +1247,7 @@ def send_order_status_email(self, order_id: int, status: str) -> None:
         logger.info("Order %s status notification: email skipped", order.number)
         return
     subject = (
-        f"Order {order.number}: status update" if _user_locale(user) == "en" else f"Заказ {order.number}: новый статус"
+        f"Order {order.number}: status update" if _order_locale(order) == "en" else f"Заказ {order.number}: новый статус"
     )
     _send_plain_email(recipient, subject, text.replace("`", ""))
     logger.info("Order %s status notification: email sent (%s)", order.number, order.status)

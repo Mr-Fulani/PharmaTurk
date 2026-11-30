@@ -313,7 +313,8 @@ SMTP/API-провайдером и Telegram:
 - **Смена статуса менеджером в админке** (`OrderAdmin.save_model` → `notify_order_status_changed`):
   клиенту уходит сообщение в Telegram (если включены `telegram_notifications` и есть
   `telegram_id`) и на email (если `email_notifications`). Тексты — `build_order_status_message`
-  (ru/en по `user.language`): «Ожидает оплаты» (сумма подтверждена), «В обработке»,
+  (ru/en: язык оформления заявки `Order.locale`, если пуст — `user.language`, иначе русский; так же
+  выбирается язык темы письма): «Ожидает оплаты» (сумма подтверждена), «В обработке»,
   «Отправлен» (+ `tracking_number`/`tracking_url`), «Доставлен» (+ просьба об отзыве со
   ссылкой на `/testimonials?action=add`), «Отменён». Для «Новый»/«Оплачен» сообщения нет.
   - В задачу передаётся статус, который поставил менеджер (`notify_order_status_changed(order_id,
