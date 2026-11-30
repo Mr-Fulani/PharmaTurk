@@ -21,6 +21,7 @@
 | Заглушка «нет фото» | `public/media-placeholder.svg` — печать вшита в SVG: картинка-SVG не может подгрузить внешний файл | `lib/media.ts` |
 | Превью ссылок по умолчанию | `public/og-default.jpg`, `og-default-en.jpg` — печать из `logo-512.png` рядом с названием и на пакете | исходник и пересборка — [../og-default/README.md](../og-default/README.md) |
 | Страница «О нас» и её превью | `public/about-us-hero-ru.webp`, `about-us-hero-en.webp`, `og-about-us-ru.jpg`, `og-about-us-en.jpg` | знак «M» в звезде закрашен фоном, сверху поставлена печать; исходника у этих картинок нет, правка разовая |
+| Шапка письма-чека и PDF-чека, 56×56 px | `backend/apps/orders/static/orders/emails/logo.png` (112 px); в письме по адресу `https://mudaroba.com/static/orders/emails/logo.png`, в PDF читается с диска | `backend/templates/emails/order_receipt.html`, `receipt_image_urls()` в `apps/orders/services.py` |
 | Админка: значок вкладки и знак рядом с «Mudaroba Administration» | тот же `/favicon.png` сайта | `backend/templates/admin/base_site.html` не менялся |
 
 Прежний `public/logo.svg` удалён: на него ссылались только разметка блога и неиспользуемый
@@ -30,8 +31,8 @@
 ## Где логотипа нет
 
 - Подвал сайта — только надпись «Mudaroba™».
-- Письма покупателю и менеджерам, PDF-чек: в шапке надпись «Mudaroba» и золотой полумесяц
-  со звездой (украшение, не знак сайта). PDF собирается без внешних файлов.
+- Письма покупателю (кроме чека) и менеджерам: в чеке печать стоит с 30.11.2026 (до этого —
+  золотой полумесяц со звездой встроенным SVG, который почта вырезала).
 - Сообщения бота и посты Telegram-канала (фото товаров), YML-фид ВК, `llms.txt`.
 - Манифеста (`manifest.webmanifest`) у сайта нет.
 

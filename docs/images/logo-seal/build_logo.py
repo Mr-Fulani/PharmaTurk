@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 PUBLIC = ROOT / "frontend" / "public"
 ASSETS = ROOT / "frontend" / "src" / "assets" / "logo"
+EMAILS = ROOT / "backend" / "apps" / "orders" / "static" / "orders" / "emails"
 
 
 def cut_out(path):
@@ -143,6 +144,9 @@ def main():
 
     # Логотип для разметки организации (поисковики) и для картинок-превью.
     save_png(scaled(master, 512), PUBLIC / "logo-512.png")
+
+    # Шапка письма-чека и PDF: 56 px на экране, файл двойного размера (почта вырезает SVG).
+    save_png(scaled(master, 112), EMAILS / "logo.png")
 
     # Заглушка «нет фото»: печать вшита в SVG, внешние файлы картинка-SVG загрузить не может.
     placeholder = PUBLIC / "media-placeholder.svg"
