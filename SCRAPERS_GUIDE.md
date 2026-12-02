@@ -780,10 +780,11 @@ residential/mobile прокси. Включается без правок код
 в `.env` и поставить флаг **«Использовать прокси»** (`use_proxy`) в `ScraperConfig`.
 Прокси применяется на уровне `BaseScraper` (httpx-клиент) и к requests-сессиям
 парсеров — то есть доступен всем парсерам, не только Zara. Проверка TLS через
-прокси не отключается (`verify=False` нет): Bright Data — только порт `44445` и
-закреплённый CA в `SCRAPER_PROXY_CA_BUNDLE`
-(`/app/certs/brightdata_root_ca_44445.crt`), иначе парсер не стартует
-(`BaseScraper._validate_proxy_tls_configuration`).
+прокси не отключается (`verify=False` нет). Провайдер с 02.12.2026 — Decodo
+(`http://user-ЛОГИН-country-tr:ПАРОЛЬ@gate.decodo.com:7000`), TLS он не инспектирует,
+`SCRAPER_PROXY_CA_BUNDLE` пустой. Если CA задан, но файл не читается — парсер не стартует
+(`BaseScraper._validate_proxy_tls_configuration`). До 02.12.2026 был Bright Data
+(порт `44445` и его CA) — аккаунт закрыт, см. `docs/PAID_WEB_ACCESS_SERVICES.md`.
 
 Тесты контракта: `backend/apps/scrapers/test_zara_parser.py`.
 
@@ -847,10 +848,11 @@ HTML. Но «грязному» IP (дата-центр, как прод) FLO в
 (`CHALLENGE_MARKERS`) и поднимает `ExternalAccessBlockedError` — админ видит
 «FLO запретил доступ», а не пустую категорию. Native residential transport доступен
 через `SCRAPER_PROXY_URL` + `use_proxy`, но на production FLO продолжал отдавать
-CAPTCHA. Для интерактивной проверки подключён Bright Data Web Unlocker API: он ждёт
-`window.productDetail`, управляет CAPTCHA/retry/IP rotation на стороне провайдера и
-используется только при открытии карточки или корзины. Полный/scheduled scrape этот
-платный transport не включает. Тарифы, лимиты и правила повторного использования —
+CAPTCHA. До 02.12.2026 интерактивную проверку (карточка, корзина) вёл Bright Data
+Web Unlocker; аккаунт Bright Data закрыт, `FLO_WEB_UNLOCKER_ENABLED=false`, и FLO с
+галочкой «Использовать прокси» идёт через турецкий residential-прокси Decodo. Если FLO
+и с ним отдаёт CAPTCHA — парсер, как и раньше, поднимает `ExternalAccessBlockedError`,
+покупатель видит последние сохранённые данные. Тарифы, лимиты и правила повторного использования —
 в [`docs/PAID_WEB_ACCESS_SERVICES.md`](docs/PAID_WEB_ACCESS_SERVICES.md).
 
 Поддерживаемые URL:
@@ -1316,7 +1318,7 @@ aloparca.com и сервер фото `googlecdn.aloparca.com` отвечают 
 (`_process_scraped_products` внутри `collect_parsed_originals`, фото — файлами вместо сети).
 
 **Через прокси (решение владельца 25.11.2026).** С галочкой **«Использовать прокси»** в настройке
-«aloparca» парсер ходит через общий `SCRAPER_PROXY_URL` (турецкие домашние адреса Bright Data): сайт и
+«aloparca» парсер ходит через общий `SCRAPER_PROXY_URL` (турецкие домашние адреса; с 02.12.2026 — Decodo вместо Bright Data): сайт и
 фото отвечают 200 (проверено 25.11.2026 одной карточкой и одним фото). Имя робота, паузы и остановка на
 проверке Cloudflare — те же; Web Unlocker (решает проверки) для этого источника не используется. Фото
 качает общий конвейер медиа: прокси и имя робота он берёт, только если у парсера есть

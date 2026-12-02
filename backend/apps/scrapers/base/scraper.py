@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Union
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 import httpx
 import requests
@@ -223,29 +223,14 @@ class BaseScraper(ABC):
             return ""
 
     def _validate_proxy_tls_configuration(self) -> None:
-        """Fail closed on missing CA files and obsolete Bright Data endpoints."""
+        """Fail closed when a configured proxy CA bundle cannot be read."""
 
-        if not self.proxy_url:
+        if not self.proxy_url or not self.proxy_ca_bundle:
             return
-
-        if self.proxy_ca_bundle:
-            ca_path = Path(self.proxy_ca_bundle)
-            if not ca_path.is_file() or not os.access(ca_path, os.R_OK):
-                raise ImproperlyConfigured(
-                    "SCRAPER_PROXY_CA_BUNDLE must point to a readable CA file"
-                )
-
-        parsed = urlparse(self.proxy_url)
-        hostname = (parsed.hostname or "").casefold().rstrip(".")
-        if hostname != "brd.superproxy.io":
-            return
-        if parsed.port != 44445:
+        ca_path = Path(self.proxy_ca_bundle)
+        if not ca_path.is_file() or not os.access(ca_path, os.R_OK):
             raise ImproperlyConfigured(
-                "Bright Data native proxy must use port 44445"
-            )
-        if not self.proxy_ca_bundle:
-            raise ImproperlyConfigured(
-                "Bright Data native proxy requires SCRAPER_PROXY_CA_BUNDLE"
+                "SCRAPER_PROXY_CA_BUNDLE must point to a readable CA file"
             )
 
     def _setup_client(self):

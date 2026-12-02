@@ -91,6 +91,13 @@ bundle его CA read-only и задайте `SCRAPER_PROXY_CA_BUNDLE=/run/secre
 Отключение проверки сертификатов не поддерживается: без доверенного CA запрос
 должен завершиться ошибкой, а не переходить на `verify=False`.
 
+Прокси парсеров с 02.12.2026 — Decodo (турецкие residential-адреса), Bright Data закрыт.
+В `.env`: `SCRAPER_PROXY_URL=http://user-ЛОГИН-country-tr:ПАРОЛЬ@gate.decodo.com:7000`,
+`SCRAPER_PROXY_CA_BUNDLE=` пустой (Decodo TLS не инспектирует; старый путь к CA Bright Data
+из образа удалён — с ним парсеры не стартуют), `FLO_WEB_UNLOCKER_ENABLED=false`, строки
+`BRIGHTDATA_WEB_UNLOCKER_*` удалить. После правки `.env` пересоздать backend и celery
+(`docs/PAID_WEB_ACCESS_SERVICES.md`).
+
 ### Публичные URL
 
 Текущий Nginx обслуживает frontend и API на одном origin. Для стандартной схемы

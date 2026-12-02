@@ -68,7 +68,7 @@ manage.py download_hotlinked_gallery_images --host static.zara.net --zara-via-pr
 ```
 
 Фото Zara качаются только с `--zara-via-proxy` — через `SCRAPER_PROXY_URL` (платный прокси
-Bright Data, запуск только с согласия владельца). Остальные хосты — напрямую, с браузерным
+Decodo, до 02.12.2026 — Bright Data; запуск только с согласия владельца). Остальные хосты — напрямую, с браузерным
 `User-Agent` и без `Referer`. Откат: по колонкам `model`/`pk` отчёта очистить `image_file`
 (до запуска поле было пустым).
 

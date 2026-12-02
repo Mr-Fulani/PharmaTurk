@@ -1,4 +1,4 @@
-"""Оповещение об отказе Bright Data: только на реальный отказ и не чаще раза в сутки."""
+"""Оповещение об отказе платного прокси: только на реальный отказ и не чаще раза в сутки."""
 
 from unittest.mock import patch
 from uuid import uuid4
@@ -84,7 +84,7 @@ def test_alert_is_sent_once_a_day_in_plain_russian():
 
     send.assert_called_once()
     text = send.call_args.args[0]
-    assert "Bright Data" in text and "zara" in text
+    assert "Decodo" in text and "zara" in text
     assert "проверить баланс" in text
     assert "последние сохранённые цены" in text
 

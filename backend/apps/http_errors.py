@@ -44,7 +44,7 @@ class SourceRateLimitedError(ExternalAccessBlockedError):
 
 
 class PaidAccessUnavailableError(ExternalAccessBlockedError):
-    """Платный провайдер доступа (Bright Data) отказал сам, а не магазин.
+    """Платный провайдер доступа (прокси или Web Unlocker) отказал сам, а не магазин.
 
     Лимит зоны исчерпан, зона приостановлена, кончился баланс или отозван
     токен. Запрос не дошёл до источника — о товаре он ничего не говорит.

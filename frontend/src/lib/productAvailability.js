@@ -159,7 +159,7 @@ export const SCHEMA_RETURN_POLICY = {
   returnFees: 'https://schema.org/ReturnFeesCustomerResponsibility',
 }
 
-// Платный доступ к источнику (лимит Web Unlocker FLO) исчерпан или приостановлен.
+// Платный доступ к источнику (прокси или Web Unlocker) исчерпан или приостановлен.
 // Заказ — заявка менеджеру, онлайн-оплаты нет: покупку не блокируем, цену уточнит
 // менеджер.
 export const MANAGER_PRICE_REFRESH_ERROR = 'paid_access_unavailable'
