@@ -374,7 +374,7 @@ def test_proxy_is_used_only_when_the_config_enables_it(settings, tmp_path):
     """Серверу сайт закрыт: прокси включает галочка настройки, имя робота остаётся честным."""
     ca_bundle = tmp_path / "ca.crt"
     ca_bundle.write_text("test")
-    settings.SCRAPER_PROXY_URL = "http://user:secret@brd.superproxy.io:44445"
+    settings.SCRAPER_PROXY_URL = "http://user-customer-country-tr:secret@gate.decodo.com:7000"
     settings.SCRAPER_PROXY_CA_BUNDLE = str(ca_bundle)
 
     with patch("apps.scrapers.base.scraper.httpx.Client") as client:

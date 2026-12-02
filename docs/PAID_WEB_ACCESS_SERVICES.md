@@ -5,16 +5,54 @@
 Владелец: catalog-commerce / infrastructure  
 Область: supplier parsers, проверки цены и наличия, CAPTCHA/anti-bot transport
 
-Этот документ описывает платные транспортные возможности Bright Data, которые уже
-подключены к Mudaroba. Он не является бухгалтерским отчётом: баланс, фактический
+## Смена провайдера: Decodo вместо Bright Data (02.12.2026)
+
+С 01.12.2026 Bright Data навсегда отключил аккаунты, связанные с Турцией (санкционные
+ограничения), наш аккаунт деактивирован. На проде с 01.12 14:16 прокси отвечает
+`407 Auth failed`, с 02.12 FLO через Web Unlocker не проверяется. Решение владельца:
+
+- **обычный прокси — Decodo residential, турецкие адреса**, оплата за трафик (около $4/GB
+  без абонентской платы; наш расход 0,1–3 GB в месяц). Правила Decodo запрещают только
+  клиентов из России и Беларуси ([FAQ](https://decodo.com/faq/billing/can-customers-from-russia-and-belarus-use-decodo-services),
+  [цены](https://decodo.com/proxies/residential-proxies/pricing));
+- **FLO — через тот же прокси**, без отдельного «решателя капчи» (дорого). FLO показывает
+  reCAPTCHA в основном адресам дата-центров; если с домашним турецким адресом капча
+  останется, покупатели видят последние сохранённые цены, вопрос решается отдельно;
+- Web Unlocker Bright Data выключен (`FLO_WEB_UNLOCKER_ENABLED=false`), код клиента
+  (`apps/scrapers/base/web_unlocker.py`) пока оставлен, но не используется; переменные
+  `BRIGHTDATA_WEB_UNLOCKER_*` устарели;
+- CA Bright Data (`backend/certs/brightdata_root_ca_44445.crt`) и особая проверка хоста
+  `brd.superproxy.io` удалены: Decodo TLS не инспектирует, `SCRAPER_PROXY_CA_BUNDLE` пустой.
+
+Провайдер меняется одной переменной `SCRAPER_PROXY_URL` (общий «адаптер» — обычный
+HTTP-прокси URL, его понимают `httpx`, `requests` и загрузчик фото). Формат Decodo
+([документация](https://help.decodo.com/docs/residential-proxy-user-pass-requests)):
+
+```
+SCRAPER_PROXY_URL=http://user-ЛОГИН-country-tr:ПАРОЛЬ@gate.decodo.com:7000
+SCRAPER_PROXY_CA_BUNDLE=
+FLO_WEB_UNLOCKER_ENABLED=false
+```
+
+Какие источники ходят через прокси, решает галочка «Использовать прокси» у настройки
+парсера в админке (на 02.12: Zara, Bershka, Pull and Bear, Massimodutti, Flo,
+akakce-supplement-stock, aloparca). Повторы, таймауты, окна «раз в сутки», оповещение
+владельцу и мягкий отказ не менялись. Отказ прокси (`407`) по-прежнему даёт сообщение
+владельцу в Telegram, теперь с текстом про Decodo.
+
+Разделы ниже описывают устройство при Bright Data и сохранены как история; цены и
+кабинет в них относятся к Bright Data.
+
+Этот документ описывает платные транспортные возможности Bright Data, которые были
+подключены к Mudaroba до 01.12.2026. Он не является бухгалтерским отчётом: баланс, фактический
 расход и актуальную цену перед новым rollout всегда сверяйте в кабинете провайдера.
 
 ## Краткий выбор транспорта
 
 | Возможность | Когда использовать | Единица оплаты | Состояние в Mudaroba |
 | --- | --- | --- | --- |
-| Bright Data native Residential proxy | сайту достаточно другого IP/географии и обычного HTTP-клиента | трафик, GB | доступен через `SCRAPER_PROXY_URL` и server-owned `ScraperConfig.use_proxy` |
-| Bright Data Web Unlocker API | сайт стабильно возвращает CAPTCHA/anti-bot challenge или неполный JS HTML | запросы/results, CPM | включён для FLO только в интерактивных card/cart событиях |
+| Decodo Residential proxy (TR) | сайту достаточно другого IP/географии и обычного HTTP-клиента; с 02.12.2026 и FLO | трафик, GB | доступен через `SCRAPER_PROXY_URL` и server-owned `ScraperConfig.use_proxy` |
+| Bright Data Web Unlocker API | сайт стабильно возвращает CAPTCHA/anti-bot challenge или неполный JS HTML | запросы/results, CPM | **выключен с 02.12.2026** (аккаунт закрыт); был включён для FLO в card/cart событиях |
 | Bright Data Browser API | нужны клики, scroll, формы или полноценная browser session | отдельный Browser API тариф | **не подключён**; требует отдельного решения и бюджета |
 
 Не используйте Web Unlocker как browser automation. Провайдер прямо отделяет
@@ -67,8 +105,9 @@ manual `expect`: product-only marker превращал штатный redirect 
 
 - URL и credentials берутся только из server-owned `SCRAPER_PROXY_URL`;
 - proxy активируется только совпавшим active/enabled `ScraperConfig.use_proxy`;
-- Bright Data TLS inspection разрешён только через port `44445` и закреплённый
-  `/app/certs/brightdata_root_ca_44445.crt`;
+- CA провайдера с TLS-инспекцией задаётся `SCRAPER_PROXY_CA_BUNDLE` (нечитаемый файл —
+  парсер не стартует); у Decodo инспекции нет, переменная пустая (до 02.12.2026 здесь
+  был закреплённый CA Bright Data для порта `44445`);
 - `verify=False` запрещён; client-controlled proxy URL не принимается;
 - для разных источников пока используется один глобальный proxy URL.
 

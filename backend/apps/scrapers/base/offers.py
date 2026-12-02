@@ -45,7 +45,7 @@ class OfferCheckErrorCode(StrEnum):
     CIRCUIT_OPEN = "circuit_open"
     RATE_LIMITED = "rate_limited"
     IN_PROGRESS = "in_progress"
-    # Платный доступ к источнику исчерпан или приостановлен (Bright Data).
+    # Платный доступ к источнику исчерпан или приостановлен (отказ провайдера доступа).
     PAID_ACCESS_UNAVAILABLE = "paid_access_unavailable"
 
 

@@ -707,14 +707,17 @@ COMPANY_SITE_URL = env("COMPANY_SITE_URL", default="https://mudaroba.com")
 BOOKS_SEO_SITE_NAME = env("BOOKS_SEO_SITE_NAME", default=COMPANY_NAME)
 
 
-# Прокси для парсеров (например турецкий residential/mobile для обхода
-# репутационных блокировок Akamai на Zara). Пусто = прямое соединение.
+# Прокси для парсеров: турецкий residential Decodo (с 02.12.2026 вместо Bright Data),
+# формат http://user-ЛОГИН-country-tr:ПАРОЛЬ@gate.decodo.com:7000.
+# Пусто = прямое соединение. Провайдер меняется только этой переменной.
 SCRAPER_PROXY_URL = env("SCRAPER_PROXY_URL", default="")
 # PEM bundle of the proxy CA when the provider performs TLS inspection.
-# Certificate verification is never disabled automatically.
-# Bright Data native proxy must use its port-44445 root from /app/certs.
+# Certificate verification is never disabled automatically. Decodo не инспектирует
+# TLS — для него переменная пустая.
 SCRAPER_PROXY_CA_BUNDLE = env("SCRAPER_PROXY_CA_BUNDLE", default="")
 
+# УСТАРЕЛО (02.12.2026): аккаунт Bright Data закрыт, держать FLO_WEB_UNLOCKER_ENABLED=false —
+# тогда FLO ходит через SCRAPER_PROXY_URL, как остальные источники с use_proxy.
 # FLO can opt into Bright Data's CAPTCHA-solving REST transport, but only when
 # an interactive caller explicitly requests it (product-card open or cart revalidate).
 # Background scraping never opts in merely because this environment flag is true.
@@ -804,8 +807,7 @@ PRODUCT_CARD_SOURCE_REFRESH_ERROR_TTL_SECONDS = env.int(
 PRODUCT_CARD_SOURCE_REFRESH_LOCK_SECONDS = env.int(
     "PRODUCT_CARD_SOURCE_REFRESH_LOCK_SECONDS", default=150
 )
-# Платный транспорт (FLO через Bright Data Web Unlocker, лимит зоны 4 900 запросов
-# в месяц): предложение, успешно проверенное за последние N секунд, повторно не
+# Платный транспорт (FLO и Aloparça через платный прокси, оплата за объём): предложение, успешно проверенное за последние N секунд, повторно не
 # запрашивается ни при открытии карточки, ни при открытии корзины. Источник без
 # записи проверяется при каждом открытии.
 PRODUCT_CARD_SOURCE_REFRESH_FRESHNESS_SECONDS = env.json(
@@ -820,7 +822,7 @@ PRODUCT_CARD_SOURCE_REFRESH_CARD_FRESHNESS_SECONDS = env.json(
         "zara": 86400, "bershka": 86400, "pullandbear": 86400, "massimodutti": 86400, "akakce": 86400,
     },
 )
-# Сообщение владельцу в Telegram, когда Bright Data отклоняет запросы (не чаще раза в сутки).
+# Сообщение владельцу в Telegram, когда платный прокси отклоняет запросы (не чаще раза в сутки).
 PAID_ACCESS_ALERT_ENABLED = env.bool("PAID_ACCESS_ALERT_ENABLED", default=True)
 PRODUCT_CARD_SOURCE_REFRESH_MIN_PRICE_RATIO = env.float(
     "PRODUCT_CARD_SOURCE_REFRESH_MIN_PRICE_RATIO", default=0.05
@@ -837,7 +839,7 @@ SCRAPER_PRICE_REFRESH_DISABLED_SOURCES = env.list(
 # кандидатами (external_data["gone_candidate"]); снимает `review_gone_candidates --apply`.
 SCRAPER_GONE_REQUIRES_REVIEW = env.bool("SCRAPER_GONE_REQUIRES_REVIEW", default=False)
 # Ночная сверка наличия у продавцов (docs/NIGHTLY_STOCK_CHECK.md). Платные источники
-# (прокси Bright Data) из NIGHTLY_STOCK_CHECK_PAID_SOURCES не сверяются, даже если указаны.
+# (платный прокси) из NIGHTLY_STOCK_CHECK_PAID_SOURCES не сверяются, даже если указаны.
 NIGHTLY_STOCK_CHECK_ENABLED = env.bool("NIGHTLY_STOCK_CHECK_ENABLED", default=False)
 NIGHTLY_STOCK_CHECK_SOURCES = env.list(
     "NIGHTLY_STOCK_CHECK_SOURCES", default=["lcw", "ikea", "ummaland"]

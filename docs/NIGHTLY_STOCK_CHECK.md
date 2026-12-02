@@ -141,10 +141,12 @@ docker compose -p mudaroba exec backend poetry run python manage.py shell -c \
 
 ## Платные источники: FLO, Zara/Inditex — выключено, оценка стоимости
 
-Ночная сверка этих источников шла бы через Bright Data, поэтому выключена до
-решения владельца. Цены — [PAID_WEB_ACCESS_SERVICES.md](PAID_WEB_ACCESS_SERVICES.md)
-на дату сверки: Web Unlocker $1.50 за 1 000 запросов (5 000 в месяц бесплатно),
-Residential proxy $8 за ГБ.
+Ночная сверка этих источников шла бы через платный прокси, поэтому выключена до
+решения владельца. Оценка ниже сделана по ценам Bright Data (аккаунт закрыт 01.12.2026);
+с 02.12.2026 прокси — Decodo, около $4 за ГБ, Web Unlocker не используется, FLO идёт
+через тот же прокси — [PAID_WEB_ACCESS_SERVICES.md](PAID_WEB_ACCESS_SERVICES.md).
+Цены Bright Data на дату сверки: Web Unlocker $1.50 за 1 000 запросов (5 000 в месяц
+бесплатно), Residential proxy $8 за ГБ.
 
 | Источник | Как пошёл бы запрос | Объём при проверке каждую ночь | Примерно в месяц |
 |---|---|---|---|

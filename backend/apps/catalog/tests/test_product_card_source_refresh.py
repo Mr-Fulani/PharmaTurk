@@ -1622,7 +1622,7 @@ def test_paid_access_unavailable_keeps_card_and_asks_manager_for_price(
     assert result["message"] == "Цена будет уточнена менеджером."
     assert SourceOfferVerificationService().circuit_is_open("zara") is False
     # Владельцу — одно сообщение на шесть отказов подряд.
-    assert len(alerts) == 1 and "Bright Data" in alerts[0]
+    assert len(alerts) == 1 and "Decodo" in alerts[0]
     product.refresh_from_db()
     domain.refresh_from_db()
     assert product.price == domain.price == Decimal("100.00")
