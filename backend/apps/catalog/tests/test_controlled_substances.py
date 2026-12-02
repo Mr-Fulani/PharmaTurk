@@ -142,7 +142,7 @@ def test_half_cyrillic_abbreviation_is_not_untranslated_turkish():
     ("Klorfeniramin Maleat Psodoefedrin Hidroklorur Parasetamol", "KZ,UZ"),
     ("Ephedrine Hydrochloride", "KZ,RU,UZ"),
     ("Clonidine Hydrochloride", "KZ,RU,UZ"),
-    ("Testosteron", "KZ,RU,UZ"),
+    ("Testosteron", "RU,UZ"),
     ("Trihexyphenidyl Hydrochloride", "KZ,RU,UZ"),
     ("Dextromethorphan Hydrobromide", "KZ,RU,UZ"),
     ("Dextromethorphan Hydrobromide And Quinidine Sulfate", "KZ,RU,UZ"),
