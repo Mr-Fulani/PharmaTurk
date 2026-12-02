@@ -157,7 +157,9 @@ def test_review_link_is_personal_stable_and_has_no_personal_data():
     assert review_link(other) != link
     key = link.split("&k=")[1]
     assert len(key) >= 20 and link == f"https://mudaroba.test/testimonials?action=add&k={key}"
-    for private in (order.number, str(order.pk), "Иван", "Петров", "79990001122"):
+    # Внутренний id заявки (1–2 цифры) может случайно встретиться в случайном ключе,
+    # поэтому проверяем только длинные значения.
+    for private in (order.number, "Иван", "Петров", "79990001122"):
         assert private not in key
 
 
