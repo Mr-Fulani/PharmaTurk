@@ -433,6 +433,24 @@ def _processing_rank():
     )
 
 
+def _shipping_method_field(field, current: str):
+    """Способ доставки — список с русскими названиями вместо кода (ground, air) в поле ввода.
+
+    В базе остаётся код: по нему считаются доставка, чек и письма. Незнакомое значение старой
+    заявки остаётся в списке как есть, чтобы его не стёрло сохранение.
+    """
+    from django import forms
+
+    from .services import SHIPPING_METHOD_TRANSLATIONS
+
+    choices = [("", "—"), *SHIPPING_METHOD_TRANSLATIONS["ru"].items()]
+    if current and current not in SHIPPING_METHOD_TRANSLATIONS["ru"]:
+        choices.append((current, current))
+    return forms.ChoiceField(
+        choices=choices, required=False, label=field.label, help_text=field.help_text,
+    )
+
+
 def _staff_name(user) -> str:
     if user is None:
         return '—'
@@ -797,6 +815,10 @@ class OrderAdmin(admin.ModelAdmin):
         if self._is_sourcing(obj) and 'contact_phone' in form.base_fields:
             # В форме «Найдём товар» телефон необязателен, если клиент оставил ник
             form.base_fields['contact_phone'].required = False
+        if 'shipping_method' in form.base_fields:
+            form.base_fields['shipping_method'] = _shipping_method_field(
+                form.base_fields['shipping_method'], obj.shipping_method if obj else '',
+            )
         field = form.base_fields.get('assigned_to')
         if field is not None:
             # Ответственный — по имени; создавать и править пользователей отсюда не нужно
