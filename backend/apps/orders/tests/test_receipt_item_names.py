@@ -41,7 +41,6 @@ def test_header_shows_receipt_number_and_pdf_layout_rules():
     assert 'td[valign="top"] { vertical-align: top; }' in html
 
 
-
 def test_admin_codes_are_russian_lists_keeping_codes():
     from django import forms
 
