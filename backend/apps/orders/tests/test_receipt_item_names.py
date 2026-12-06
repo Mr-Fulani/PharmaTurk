@@ -1,0 +1,41 @@
+"""Чек: английское название товара из записи раздела, номер в шапке, разметка PDF."""
+
+from types import SimpleNamespace
+
+from apps.orders.services import (
+    _receipt_item_name,
+    _serialize_product_translations,
+    render_receipt_html,
+)
+from apps.orders.tests.test_receipt_images import PAYLOAD
+
+
+def _translations(*pairs):
+    items = [SimpleNamespace(locale=locale, name=name, description="") for locale, name in pairs]
+    return SimpleNamespace(all=lambda: items)
+
+
+def test_medicine_translations_come_from_domain_record():
+    """У лекарств переводы лежат в записи раздела, а общая карточка — без переводов."""
+    medicine = SimpleNamespace(translations=_translations(("en", "ATARAX (hydroxyzine), 30 pcs"), ("ru", "АТАРАКС, 30 шт.")))
+    product = SimpleNamespace(translations=_translations(), domain_item=medicine, product_type="medicines")
+
+    translations = _serialize_product_translations(product)
+
+    assert _receipt_item_name("АТАРАКС, 30 шт.", translations, "en") == "ATARAX (hydroxyzine), 30 pcs"
+
+
+def test_russian_receipt_and_missing_translation_keep_order_name():
+    translations = [{"locale": "en", "name": "ATARAX"}, {"locale": "ru", "name": "АТАРАКС (каталог)"}]
+
+    assert _receipt_item_name("АТАРАКС (заявка)", translations, "ru") == "АТАРАКС (заявка)"
+    assert _receipt_item_name("АТАРАКС (заявка)", [{"locale": "en", "name": ""}], "en") == "АТАРАКС (заявка)"
+
+
+def test_header_shows_receipt_number_and_pdf_layout_rules():
+    html = render_receipt_html(None, PAYLOAD)
+
+    assert 'letter-spacing:0.5px;">Чек заказа № R-1</div>' in html
+    # WeasyPrint не читает width/valign из атрибутов — ширина и выравнивание дублируются стилями
+    assert 'table[width="100%"] { width: 100%; }' in html
+    assert 'td[valign="top"] { vertical-align: top; }' in html
