@@ -41,14 +41,20 @@ def test_header_shows_receipt_number_and_pdf_layout_rules():
     assert 'td[valign="top"] { vertical-align: top; }' in html
 
 
-def test_admin_shipping_method_is_russian_list_keeping_codes():
+
+def test_admin_codes_are_russian_lists_keeping_codes():
     from django import forms
 
-    from apps.orders.admin import _shipping_method_field
+    from apps.orders.admin import _code_choice_field
+    from apps.orders.services import PAYMENT_STATUS_TRANSLATIONS, SHIPPING_METHOD_TRANSLATIONS
 
-    field = _shipping_method_field(forms.CharField(label="Способ доставки", required=False), "ground")
+    field = _code_choice_field(forms.CharField(required=False), "ground", SHIPPING_METHOD_TRANSLATIONS["ru"])
     choices = dict(field.choices)
     assert choices["ground"] == "Наземная доставка" and choices["air"] == "Авиадоставка"
     assert field.clean("air") == "air" and field.clean("") == ""
     # Старое незнакомое значение не теряется при сохранении
-    assert dict(_shipping_method_field(forms.CharField(), "Курьер").choices)["Курьер"] == "Курьер"
+    odd = _code_choice_field(forms.CharField(required=False), "Курьер", SHIPPING_METHOD_TRANSLATIONS["ru"])
+    assert dict(odd.choices)["Курьер"] == "Курьер"
+    # Обязательное поле (статус оплаты) — без пустого варианта
+    status = _code_choice_field(forms.CharField(), "unpaid", PAYMENT_STATUS_TRANSLATIONS["ru"])
+    assert "" not in dict(status.choices) and dict(status.choices)["unpaid"] == "Не оплачено"

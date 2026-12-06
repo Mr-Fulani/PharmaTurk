@@ -433,21 +433,20 @@ def _processing_rank():
     )
 
 
-def _shipping_method_field(field, current: str):
-    """Способ доставки — список с русскими названиями вместо кода (ground, air) в поле ввода.
+def _code_choice_field(field, current: str, labels: dict):
+    """Список с русскими названиями вместо кода (ground, manager, unpaid) в поле ввода.
 
     В базе остаётся код: по нему считаются доставка, чек и письма. Незнакомое значение старой
     заявки остаётся в списке как есть, чтобы его не стёрло сохранение.
     """
     from django import forms
 
-    from .services import SHIPPING_METHOD_TRANSLATIONS
-
-    choices = [("", "—"), *SHIPPING_METHOD_TRANSLATIONS["ru"].items()]
-    if current and current not in SHIPPING_METHOD_TRANSLATIONS["ru"]:
+    choices = [*([("", "—")] if not field.required else []), *labels.items()]
+    if current and current not in labels:
         choices.append((current, current))
     return forms.ChoiceField(
-        choices=choices, required=False, label=field.label, help_text=field.help_text,
+        choices=choices, required=field.required, label=field.label, help_text=field.help_text,
+        initial=field.initial,
     )
 
 
@@ -657,15 +656,15 @@ class OrderAdmin(admin.ModelAdmin):
             'processing_status', 'processing_fail_reason', 'assigned_to', 'processing_history',
         )}),
         (None, {'fields': ('number', 'kind', 'import_restriction_banner', 'user', 'status')}),
-        (_('Amounts'), {'fields': ('subtotal_amount', 'shipping_amount', 'discount_amount', 'total_amount', 'currency', 'promo_code')}),
-        (_('Contact'), {'fields': (
+        (_('Суммы'), {'fields': ('subtotal_amount', 'shipping_amount', 'discount_amount', 'total_amount', 'currency', 'promo_code')}),
+        (_('Контакты'), {'fields': (
             'contact_links', 'client_orders_link',
             'contact_name', 'contact_phone', 'contact_email', 'contact_channel', 'contact_username', 'locale',
         )}),
-        (_('Shipping'), {'fields': ('shipping_address', 'shipping_address_text', 'shipping_method', 'tracking_number', 'tracking_url')}),
-        (_('Payment & Documents'), {'fields': ('payment_method', 'payment_status', 'receipt_link')}),
-        (_('Additional'), {'fields': ('comment',)}),
-        (_('Timestamps'), {'fields': ('created_at', 'updated_at')}),
+        (_('Доставка'), {'fields': ('shipping_address', 'shipping_address_text', 'shipping_method', 'tracking_number', 'tracking_url')}),
+        (_('Оплата и документы'), {'fields': ('payment_method', 'payment_status', 'receipt_link')}),
+        (_('Дополнительно'), {'fields': ('comment',)}),
+        (_('Даты'), {'fields': ('created_at', 'updated_at')}),
     )
     
     inlines = [OrderItemInline]
@@ -815,10 +814,18 @@ class OrderAdmin(admin.ModelAdmin):
         if self._is_sourcing(obj) and 'contact_phone' in form.base_fields:
             # В форме «Найдём товар» телефон необязателен, если клиент оставил ник
             form.base_fields['contact_phone'].required = False
-        if 'shipping_method' in form.base_fields:
-            form.base_fields['shipping_method'] = _shipping_method_field(
-                form.base_fields['shipping_method'], obj.shipping_method if obj else '',
-            )
+        from .services import (
+            PAYMENT_METHOD_TRANSLATIONS, PAYMENT_STATUS_TRANSLATIONS, SHIPPING_METHOD_TRANSLATIONS,
+        )
+        for name, labels in (
+            ('shipping_method', SHIPPING_METHOD_TRANSLATIONS['ru']),
+            ('payment_method', PAYMENT_METHOD_TRANSLATIONS['ru']),
+            ('payment_status', PAYMENT_STATUS_TRANSLATIONS['ru']),
+        ):
+            if name in form.base_fields:
+                form.base_fields[name] = _code_choice_field(
+                    form.base_fields[name], getattr(obj, name, '') if obj else '', labels,
+                )
         field = form.base_fields.get('assigned_to')
         if field is not None:
             # Ответственный — по имени; создавать и править пользователей отсюда не нужно
