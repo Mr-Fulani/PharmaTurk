@@ -58,3 +58,21 @@ def test_admin_codes_are_russian_lists_keeping_codes():
     # Обязательное поле (статус оплаты) — без пустого варианта
     status = _code_choice_field(forms.CharField(), "unpaid", PAYMENT_STATUS_TRANSLATIONS["ru"])
     assert "" not in dict(status.choices) and dict(status.choices)["unpaid"] == "Не оплачено"
+
+
+def test_admin_shows_payment_method_language_and_supplier_flag_in_russian():
+    from django.contrib.admin.sites import AdminSite
+
+    from apps.orders.admin import OrderAdmin, OrderItemInline
+    from apps.orders.models import Order
+
+    admin = OrderAdmin(Order, AdminSite())
+    order = SimpleNamespace(payment_method="manager", locale="en")
+    assert admin.payment_method_text(order) == "Согласуется с менеджером"
+    assert admin.payment_method_text(SimpleNamespace(payment_method="")) == "—"
+    assert admin.locale_text(order) == "Английский"
+    assert admin.locale_text(SimpleNamespace(locale="ru")) == "Русский"
+
+    inline = OrderItemInline(Order, AdminSite())
+    assert str(inline.supplier_confirmation_text(SimpleNamespace(supplier_confirmation_required=False))) == "Нет"
+    assert str(inline.supplier_confirmation_text(SimpleNamespace(supplier_confirmation_required=True))) == "Да"

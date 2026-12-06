@@ -370,7 +370,7 @@ class OrderItemInline(OrderItemLinksMixin, admin.TabularInline):
         'source_parser',
         'source_external_sku',
         'source_checked_at',
-        'supplier_confirmation_required',
+        'supplier_confirmation_text',
     )
     # Кнопки сразу после фото: на телефоне видны без прокрутки таблицы вбок, под названием позиции
     fields = (
@@ -385,8 +385,12 @@ class OrderItemInline(OrderItemLinksMixin, admin.TabularInline):
         'source_parser',
         'source_external_sku',
         'source_checked_at',
-        'supplier_confirmation_required',
+        'supplier_confirmation_text',
     )
+
+    @admin.display(description=_('Требуется подтверждение поставщика'))
+    def supplier_confirmation_text(self, obj):
+        return _('Да') if obj.supplier_confirmation_required else _('Нет')
 
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
@@ -454,6 +458,26 @@ def _staff_name(user) -> str:
     if user is None:
         return '—'
     return user.get_full_name() or user.email or user.username
+
+
+class PaymentMethodFilter(admin.SimpleListFilter):
+    """Способ оплаты по-русски вместо кода (manager, card)."""
+    title = _('способ оплаты')
+    parameter_name = 'payment_method'
+
+    def lookups(self, request, model_admin):
+        from .services import PAYMENT_METHOD_TRANSLATIONS
+
+        labels = PAYMENT_METHOD_TRANSLATIONS['ru']
+        codes = model_admin.get_queryset(request).exclude(payment_method='').values_list(
+            'payment_method', flat=True,
+        ).distinct().order_by('payment_method')
+        return [(code, labels.get(code, code)) for code in codes]
+
+    def queryset(self, request, queryset):
+        if self.value():
+            return queryset.filter(payment_method=self.value())
+        return queryset
 
 
 class ProcessingStatusFilter(admin.SimpleListFilter):
@@ -629,18 +653,18 @@ class OrderAdmin(admin.ModelAdmin):
         'number', 'kind_badge', 'processing_badge', 'assigned_to_name', 'import_restriction_badge',
         'items_summary', 'user',
         'status', 'total_amount', 'currency', 'contact_phone', 'contact_channel', 'contact_links_short',
-        'payment_method', 'created_at',
+        'payment_method_text', 'created_at',
     )
     list_filter = (
         'kind', ProcessingStatusFilter, FailReasonFilter, AssignedToFilter, ClientOrdersFilter,
-        'status', 'currency', 'payment_method',
+        'status', 'currency', PaymentMethodFilter,
         'payment_status', 'promo_code', 'created_at',
     )
     list_select_related = ('user', 'assigned_to')
     search_fields = ('number', 'user__email', 'contact_name', 'contact_phone', 'promo_code__code')
     readonly_fields = (
         'number', 'user', 'subtotal_amount', 'total_amount', 'currency', 'created_at', 'updated_at', 'receipt_link',
-        'import_restriction_banner', 'processing_history', 'contact_links', 'client_orders_link', 'locale',
+        'import_restriction_banner', 'processing_history', 'contact_links', 'client_orders_link', 'locale_text',
         'kind', 'sourcing_details',
     )
     actions = (
@@ -659,7 +683,7 @@ class OrderAdmin(admin.ModelAdmin):
         (_('Суммы'), {'fields': ('subtotal_amount', 'shipping_amount', 'discount_amount', 'total_amount', 'currency', 'promo_code')}),
         (_('Контакты'), {'fields': (
             'contact_links', 'client_orders_link',
-            'contact_name', 'contact_phone', 'contact_email', 'contact_channel', 'contact_username', 'locale',
+            'contact_name', 'contact_phone', 'contact_email', 'contact_channel', 'contact_username', 'locale_text',
         )}),
         (_('Доставка'), {'fields': ('shipping_address', 'shipping_address_text', 'shipping_method', 'tracking_number', 'tracking_url')}),
         (_('Оплата и документы'), {'fields': ('payment_method', 'payment_status', 'receipt_link')}),
@@ -668,6 +692,16 @@ class OrderAdmin(admin.ModelAdmin):
     )
     
     inlines = [OrderItemInline]
+
+    @admin.display(description=_('Способ оплаты'), ordering='payment_method')
+    def payment_method_text(self, obj):
+        from .services import PAYMENT_METHOD_TRANSLATIONS
+
+        return PAYMENT_METHOD_TRANSLATIONS['ru'].get(obj.payment_method, obj.payment_method) or '—'
+
+    @admin.display(description=_('Язык оформления'))
+    def locale_text(self, obj):
+        return {'ru': 'Русский', 'en': 'Английский'}.get(obj.locale, obj.locale) or '—'
 
     @staticmethod
     def _restricted_items(obj):
