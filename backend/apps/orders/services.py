@@ -193,7 +193,22 @@ def _serialize_product_translations(product) -> List[Dict[str, Any]]:
     translations = _serialize_translations_qs(getattr(product, "translations", None))
     if translations:
         return translations
+    # Лекарства, БАДы и др.: переводы лежат в записи раздела, а не в общей карточке
+    domain_obj = getattr(product, "domain_item", None)
+    if domain_obj is not None and domain_obj != product:
+        translations = _serialize_translations_qs(getattr(domain_obj, "translations", None))
+        if translations:
+            return translations
     return _resolve_variant_translations(product)
+
+
+def _receipt_item_name(product_name: str, translations: List[Dict[str, Any]], locale: str) -> str:
+    """Название позиции на языке чека; русское (как в заявке) — если перевода нет."""
+    if locale != "ru":
+        for translation in translations:
+            if translation.get("locale") == locale and translation.get("name"):
+                return translation["name"]
+    return product_name
 
 
 def build_order_receipt_payload(order: Order, locale: str = 'ru') -> Dict[str, Any]:
@@ -201,20 +216,20 @@ def build_order_receipt_payload(order: Order, locale: str = 'ru') -> Dict[str, A
     issued_at = timezone.now()
     currency = order.currency or "USD"
 
-    items = [
-        {
+    items = []
+    for item in order.items.all():
+        translations = _serialize_product_translations(item.product)
+        items.append({
             "id": item.id,
-            "product_name": item.product_name,
-            "product_translations": _serialize_product_translations(item.product),
+            "product_name": _receipt_item_name(item.product_name, translations, locale),
+            "product_translations": translations,
             "quantity": item.quantity,
             "price": _decimal(item.price),
             "total": _decimal(item.total),
             "currency": currency,
             # Больничный препарат / товар без цены — «по запросу» вместо 0.00
             "price_on_request": not item.price,
-        }
-        for item in order.items.all()
-    ]
+        })
 
     subtotal = _decimal(order.subtotal_amount)
     shipping = _decimal(order.shipping_amount)

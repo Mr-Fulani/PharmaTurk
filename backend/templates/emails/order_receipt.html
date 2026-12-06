@@ -27,6 +27,17 @@
       display: none;
     }
 
+    /* PDF (WeasyPrint) не читает width/valign/align из атрибутов: без этих правил
+       таблицы сжимаются, разделители становятся точками, а блоки стоят неровно. */
+    table[width="100%"] { width: 100%; }
+    td[width="48%"] { width: 48%; }
+    td[width="4%"] { width: 4%; }
+    th[width="26%"] { width: 26%; }
+    th[width="36"] { width: 36px; }
+    td[valign="top"] { vertical-align: top; }
+    td[align="right"] { text-align: right; }
+    td[align="right"] > img { margin-left: auto; }
+
     /* Телефон: суммы мельче, чтобы длинные числа помещались рядом с названием */
     @media only screen and (max-width: 480px) {
       .receipt-amount {
@@ -89,7 +100,7 @@
                         <td>
                           <div style="font-size:28px;font-weight:700;color:#ffffff;letter-spacing:-0.5px;">Mudaroba
                           </div>
-                          <div style="font-size:13px;color:#a0b4cc;margin-top:4px;letter-spacing:0.5px;">{{labels.title}}</div>
+                          <div style="font-size:13px;color:#a0b4cc;margin-top:4px;letter-spacing:0.5px;">{{labels.title}} {{receipt.meta.receipt_number|default:receipt.number}}</div>
                         </td>
                         <td align="right" style="padding-left:16px;">
                           <!-- Логотип сайта — печать (docs/images/logo-seal): PNG, почта вырезает SVG -->
