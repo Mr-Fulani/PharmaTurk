@@ -1,5 +1,6 @@
 import { GetServerSideProps } from 'next'
 import Head from 'next/head'
+import { INDEXABLE_ROBOTS } from '../../lib/ogImage'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import axios from 'axios'
@@ -1706,6 +1707,7 @@ export default function ProductPage({
     <>
       <Head>
         <title>{metaTitle}</title>
+        <meta name="robots" content={INDEXABLE_ROBOTS} />
         <meta name="description" content={metaDescription} />
         {metaKeywords && <meta name="keywords" content={metaKeywords} />}
         <link rel="canonical" href={canonicalUrl} />

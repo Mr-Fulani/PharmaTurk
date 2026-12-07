@@ -1,4 +1,5 @@
 import Head from 'next/head'
+import { INDEXABLE_ROBOTS } from '../../lib/ogImage'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next'
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations'
@@ -19,6 +20,7 @@ export default function PrivacyPage({ pageData }: { pageData: any }) {
         <>
             <Head>
                 <title>{withSiteName(pageData?.meta_title || pageData?.title || t('privacy_title', 'Политика конфиденциальности'))}</title>
+                <meta name="robots" content={INDEXABLE_ROBOTS} />
                 <meta name="description" content={pageData?.meta_description || t('privacy_subtitle', 'Политика конфиденциальности и защиты данных')} />
                 <link rel="canonical" href={canonicalUrl} />
                 <link rel="alternate" hrefLang="ru" href={`${SITE_URL}/privacy`} />
@@ -29,6 +31,7 @@ export default function PrivacyPage({ pageData }: { pageData: any }) {
                 <meta property="og:type" content="website" />
                 <meta property="og:url" content={canonicalUrl} />
                 <meta property="og:image" content={pageData?.og_image?.startsWith('http') ? pageData.og_image : `${SITE_URL}${pageData?.og_image || '/og-default.jpg'}`} />
+                <meta name="twitter:image" content={pageData?.og_image?.startsWith('http') ? pageData.og_image : `${SITE_URL}${pageData?.og_image || '/og-default.jpg'}`} />
             </Head>
             <main className="mx-auto max-w-5xl p-6 sm:p-10 min-h-screen">
                 <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 shadow-sm">

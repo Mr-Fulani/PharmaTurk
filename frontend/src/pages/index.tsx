@@ -25,7 +25,7 @@ import { safeJsonLd } from '../lib/sanitizeHtml'
 import { getSingleFlight } from '../lib/api'
 import { selectHomepageBrands } from '../lib/homepageBrands'
 import { countBrandsWithProducts, countCatalogProducts, formatCount, roundDownToHundreds, roundDownToThousands } from '../lib/homeFacts'
-import { defaultOgImageAlt, defaultOgImagePath } from '../lib/ogImage'
+import { defaultOgImageAlt, defaultOgImagePath, INDEXABLE_ROBOTS } from '../lib/ogImage'
 import { fallbackAppearance } from '../lib/siteAppearance'
 import type { HomeBlockKey } from '../lib/siteAppearance'
 import HomeFactsBlock from '../components/HomeFactsBlock'
@@ -558,6 +558,7 @@ export default function Home({ brands: initialBrands, categories, mainBanners, a
     <>
       <Head>
         <title>{pageTitle}</title>
+        <meta name="robots" content={INDEXABLE_ROBOTS} />
         <meta name="description" content={pageDescription} />
         <link rel="canonical" href={canonicalUrl} />
         <link rel="alternate" hrefLang="ru" href={ruUrl} />

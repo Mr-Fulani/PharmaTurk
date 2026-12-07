@@ -1,4 +1,5 @@
 import Head from 'next/head'
+import { INDEXABLE_ROBOTS } from '../../lib/ogImage'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next'
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations'
@@ -27,6 +28,7 @@ export default function DeliveryPage({ pageData, footerSettings }: { pageData: a
         <>
             <Head>
                 <title>{withSiteName(pageData?.meta_title || pageData?.title || t('delivery_title', 'Доставка и оплата'))}</title>
+                <meta name="robots" content={INDEXABLE_ROBOTS} />
                 <meta name="description" content={pageData?.meta_description || t('delivery_subtitle', 'Информация о способах доставки и оплаты')} />
                 
                 <meta property="og:title" content={pageData?.meta_title || pageData?.title || t('delivery_title', 'Доставка и оплата')} />

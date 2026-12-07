@@ -1,4 +1,5 @@
 import Head from 'next/head'
+import { INDEXABLE_ROBOTS } from '../lib/ogImage'
 import { useTranslation } from 'next-i18next'
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations'
 import { GetServerSideProps } from 'next'
@@ -170,6 +171,7 @@ export default function GenericStaticPage({ pageData, pageLocale }: GenericStati
     <>
       <Head>
         <title>{fullTitle}</title>
+        <meta name="robots" content={INDEXABLE_ROBOTS} />
         {pageData.meta_description && (
           <meta name="description" content={pageData.meta_description} />
         )}
