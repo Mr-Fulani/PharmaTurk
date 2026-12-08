@@ -1,4 +1,5 @@
 import Head from 'next/head'
+import { INDEXABLE_ROBOTS } from '../../lib/ogImage'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
 import axios from 'axios'
@@ -39,6 +40,7 @@ export default function BrandsPage({ brands }: { brands: Brand[] }) {
     <>
       <Head>
         <title>{pageTitle}</title>
+        <meta name="robots" content={INDEXABLE_ROBOTS} />
         <meta name="description" content={pageDescription} />
         <link rel="canonical" href={canonicalUrl} />
         <link rel="alternate" hrefLang="ru" href={ruUrl} />

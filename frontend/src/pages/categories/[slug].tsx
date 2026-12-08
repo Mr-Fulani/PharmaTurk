@@ -1,4 +1,5 @@
 import Head from 'next/head'
+import { categoryOgImagePath, defaultOgImagePath, INDEXABLE_ROBOTS } from '../../lib/ogImage'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations'
@@ -1685,10 +1686,20 @@ export default function CategoryPage({
   // Превью в соцсетях и мессенджерах — то же развёрнутое описание, а не одно слово
   const ogDescription = metaDescription
 
+  // Превью 1200×630 главного раздела (подразделы и подборки — картинка своего главного раздела);
+  // карточка раздела из админки квадратная или вертикальная — Google просит широкую от 1200 px
+  const sectionOgImage = categoryOgImagePath(
+    currentCategory?.ancestors?.[0]?.slug || currentCategory?.slug,
+    router.locale
+  )
   const ogImageUrl = useMemo(() => {
-    const raw = currentCategory?.og_image_url || currentCategory?.card_media_url || '/og-default.jpg'
+    const raw = sectionOgImage
+      || currentCategory?.og_image_url
+      || currentCategory?.card_media_url
+      || defaultOgImagePath(router.locale)
     return toAbsoluteUrl(siteUrl, raw)
-  }, [currentCategory, siteUrl])
+  }, [sectionOgImage, currentCategory, siteUrl, router.locale])
+  const ogImageIsWide = Boolean(sectionOgImage) || ogImageUrl.endsWith(defaultOgImagePath(router.locale))
   const breadcrumbSchema = useMemo(() => {
     const items = breadcrumbs.map((item, idx) => ({
       '@type': 'ListItem',
@@ -1772,7 +1783,7 @@ export default function CategoryPage({
         <title>{metaTitle}</title>
         <meta name="description" content={metaDescription} />
         {currentCategory?.meta_keywords && <meta name="keywords" content={currentCategory.meta_keywords} />}
-        {catalogSeo.noindex && <meta name="robots" content="noindex, follow" />}
+        <meta name="robots" content={catalogSeo.noindex ? 'noindex, follow' : INDEXABLE_ROBOTS} />
         <link rel="canonical" href={canonicalUrl} />
         {!catalogSeo.noindex && (
           <>
@@ -1788,6 +1799,14 @@ export default function CategoryPage({
         <meta property="og:url" content={canonicalUrl} />
         <meta property="og:type" content="website" />
         <meta property="og:image" content={ogImageUrl} />
+        {ogImageIsWide && (
+          <>
+            <meta property="og:image:type" content="image/jpeg" />
+            <meta property="og:image:width" content="1200" />
+            <meta property="og:image:height" content="630" />
+            <meta property="og:image:alt" content={pageName} />
+          </>
+        )}
         <meta name="twitter:title" content={ogTitle} />
         <meta name="twitter:description" content={ogDescription} />
         <meta name="twitter:image" content={ogImageUrl} />

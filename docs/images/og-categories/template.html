@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="{lang}"><head><meta charset="utf-8">
+<!-- Шаблон превью раздела. {…} подставляет build_og_categories.py; стиль — как у og-default. -->
+<style>
+@font-face{font-family:Ink;src:url('{root}/frontend/public/fonts/InkVerse.otf');}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1200px;height:630px;overflow:hidden}
+body{background:#fdf3e7;font-family:Ink,'Helvetica Neue',Arial,sans-serif;color:#1f2433;position:relative}
+.sky{position:absolute;inset:0}
+.left{position:absolute;left:64px;top:56px;width:600px}
+.brand{display:flex;align-items:center;gap:16px;margin-bottom:40px}
+.brand img{width:66px;height:66px;margin:-3px 0}
+.brand span{font-size:34px;font-weight:700;letter-spacing:3px;color:#b91c1c}
+.label{font-size:24px;color:#365bd4;letter-spacing:1px;margin-bottom:10px}
+h1{font-size:{title_size}px;line-height:1.05;font-weight:800;letter-spacing:-0.5px}
+.sub{font-size:28px;margin-top:18px;color:#3b4256;line-height:1.25}
+.facts{display:flex;gap:14px;margin-top:30px}
+.chip{background:#fff;border-radius:18px;padding:14px 20px;box-shadow:0 2px 0 #ead8c2}
+.chip b{display:block;font-size:32px;color:#365bd4;line-height:1.1}
+.chip i{display:block;font-style:normal;font-size:19px;color:#4b5266;margin-top:2px}
+.foot{position:absolute;left:64px;bottom:44px;font-size:22px;color:#3b4256}
+.foot b{color:#1f2433}
+.photo{position:absolute;left:712px;top:62px;width:430px;height:430px;border-radius:28px;
+  border:10px solid #fff;box-shadow:0 6px 0 #ead8c2,0 18px 40px rgba(31,36,51,.16);
+  transform:rotate(2deg);overflow:hidden;background:#fff}
+.photo img{width:100%;height:100%;object-fit:cover;display:block}
+</style></head><body>
+<svg class="sky" width="1200" height="630" viewBox="0 0 1200 630">
+  <g fill="#f3dfc5">
+    <circle cx="1120" cy="70" r="56" fill="#fbdcae"/>
+    <rect x="672" y="250" width="14" height="230"/><polygon points="672,250 679,200 686,250"/>
+    <rect x="1160" y="300" width="14" height="200"/><polygon points="1160,300 1167,250 1174,300"/>
+  </g>
+  <rect x="0" y="560" width="1200" height="70" fill="#efdcc4"/>
+</svg>
+<div class="photo"><img src="{image}" alt=""></div>
+<div class="left">
+  <div class="brand">
+    <img src="{root}/frontend/public/logo-512.png" alt="">
+    <span>MUDAROBA</span>
+  </div>
+  <div class="label">{label}</div>
+  <h1>{title}</h1>
+  <div class="sub">{sub}</div>
+  <div class="facts">
+    <div class="chip"><b>3–14</b><i>{days}</i></div>
+  </div>
+</div>
+<div class="foot">{foot} · <b>mudaroba.com</b></div>
+</body></html>

@@ -1,4 +1,5 @@
 import Head from 'next/head'
+import { INDEXABLE_ROBOTS } from '../../lib/ogImage'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next'
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations'
@@ -21,6 +22,7 @@ export default function ReturnsPage({ pageData, footerSettings }: { pageData: an
         <>
             <Head>
                 <title>{withSiteName(pageData?.meta_title || pageData?.title || t('returns_title', 'Возврат и обмен'))}</title>
+                <meta name="robots" content={INDEXABLE_ROBOTS} />
                 <meta name="description" content={pageData?.meta_description || t('returns_subtitle', 'Условия возврата и обмена товаров')} />
                 
                 <meta property="og:title" content={pageData?.meta_title || pageData?.title || t('returns_title', 'Возврат и обмен')} />

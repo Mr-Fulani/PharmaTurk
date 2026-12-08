@@ -1,7 +1,7 @@
 import Head from 'next/head'
 import { useRouter } from 'next/router'
 import { safeJsonLd } from '../lib/sanitizeHtml'
-import { defaultOgImageAlt, defaultOgImagePath } from '../lib/ogImage'
+import { defaultOgImageAlt, defaultOgImagePath, INDEXABLE_ROBOTS } from '../lib/ogImage'
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://mudaroba.com').replace(/\/$/, '')
 const SITE_NAME = process.env.NEXT_PUBLIC_SITE_NAME || 'Mudaroba'
@@ -82,7 +82,7 @@ export default function SEO({
       {/* Базовые мета */}
       <title>{fullTitle}</title>
       <meta name="description" content={description} />
-      {noindex && <meta name="robots" content="noindex, nofollow" />}
+      <meta name="robots" content={noindex ? 'noindex, nofollow' : INDEXABLE_ROBOTS} />
 
       {/* Canonical + hreflang — только для индексируемых страниц */}
       {!noindex && (

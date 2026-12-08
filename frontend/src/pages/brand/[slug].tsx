@@ -1,4 +1,5 @@
 import Head from 'next/head'
+import { categoryOgImagePath, defaultOgImagePath, INDEXABLE_ROBOTS } from '../../lib/ogImage'
 import Link from 'next/link'
 import axios from 'axios'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -85,6 +86,7 @@ interface BrandData {
   slug: string
   description: string
   translations?: BrandTranslation[]
+  primaryCategorySlug?: string | null
   products: Product[]
   totalCount: number
 }
@@ -289,6 +291,8 @@ function BrandPageContent({
   const pageLabel = currentPage > 1 && !catalogSeo.hasFilters
     ? ` — ${t('pagination_page_label', 'Страница {{page}}', { page: currentPage })}`
     : ''
+  // Превью ссылки: картинка основного раздела бренда (1200×630), иначе — общая картинка сайта
+  const ogImageUrl = `${siteUrl}${categoryOgImagePath(brandData.primaryCategorySlug, router.locale) || defaultOgImagePath(router.locale)}`
   const titleCategories = brandTitleCategories(categories, router.locale, t('brand_title_medicines', 'лекарства'))
   // Номер страницы и « | Mudaroba» не режутся: иначе у ?page=N title совпал бы с первой страницей
   const metaTitleSuffix = `${pageLabel} | Mudaroba`
@@ -332,7 +336,7 @@ function BrandPageContent({
       <Head>
         <title>{metaTitle}</title>
         <meta name="description" content={metaDescription} />
-        {noindex && <meta name="robots" content="noindex, follow" />}
+        <meta name="robots" content={noindex ? 'noindex, follow' : INDEXABLE_ROBOTS} />
         <link rel="canonical" href={canonicalUrl} />
         {!noindex && (
           <>
@@ -345,9 +349,15 @@ function BrandPageContent({
         <meta property="og:description" content={metaDescription} />
         <meta property="og:url" content={canonicalUrl} />
         <meta property="og:type" content="website" />
+        <meta property="og:image" content={ogImageUrl} />
+        <meta property="og:image:type" content="image/jpeg" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:image:alt" content={localizedBrandName} />
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content={metaTitle} />
         <meta name="twitter:description" content={metaDescription} />
+        <meta name="twitter:image" content={ogImageUrl} />
         <script
           type="application/ld+json"
           // eslint-disable-next-line react/no-danger
@@ -595,6 +605,7 @@ export async function getServerSideProps(ctx: any) {
           slug: brand.slug,
           description: brand.description || '',
           translations: brand.translations || [],
+          primaryCategorySlug: brand.primary_category_slug || null,
           products,
           totalCount,
         },
