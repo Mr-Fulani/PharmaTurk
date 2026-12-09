@@ -40,12 +40,17 @@ _PLACEHOLDER_RE = re.compile(r"\{([^{}\n]+)\}")
 _NAME_RE = re.compile(r",?[ \t]*\{\s*имя\s*\}", re.IGNORECASE)
 _RUSSIA_RE = re.compile(r"росси|russia|\bрф\b", re.IGNORECASE)
 _KAZAKHSTAN_RE = re.compile(r"казахстан|kazakhstan|\bkz\b", re.IGNORECASE)
+_TURKEY_RE = re.compile(
+    r"turkey|türkiye|turkiye|турци|istanbul|İstanbul|стамбул|izmir|İzmir|измир|antalya|анталь|ankara|анкара",
+    re.IGNORECASE,
+)
+TURKEY_MARK = "по-английски — Турция"
 ABROAD_MARK = "вне России"
 
 
 def _values(order) -> dict:
     """Значения подстановок. Суммы — поля самой заявки, как в уведомлении и чеке."""
-    locale = message_locale(order.locale)
+    locale = client_locale(order)
     words = WORDS[locale]
     money = lambda amount: f"{amount} {order.currency}"  # noqa: E731
 
@@ -95,27 +100,53 @@ def review_link(order) -> str:
             review_token=secrets.token_urlsafe(16)
         )
         order.refresh_from_db(fields=["review_token"])
-    prefix = "/en" if message_locale(order.locale) == "en" else ""
+    prefix = "/en" if client_locale(order) == "en" else ""
     return f"{settings.SITE_URL}{prefix}/testimonials?action=add&k={order.review_token}"
 
 
-def is_abroad(order) -> bool:
-    """Клиент вне России. Казахстан — тоже вне России: туда из Стамбула везёт курьер.
-
-    Порядок: в адресе «Россия», «Russia», «РФ» — Россия; «Казахстан», «Kazakhstan», «KZ» —
-    вне России; иначе по телефону: +7 (и 10 цифр без кода на 9) — Россия, кроме казахстанских
-    +7 6xx и +7 7xx.
-    Без телефона и адреса — Россия, как было до второго варианта текста.
-    """
-    raw = "".join((order.contact_phone or "").split())
-    digits = re.sub(r"\D", "", raw)
+def _address(order) -> str:
+    """Адрес для выбора варианта: текст адреса заявки и страна/регион/город сохранённого адреса."""
     address = order.shipping_address_text or ""
     if order.shipping_address_id and order.shipping_address:
         saved = order.shipping_address
         address += " " + " ".join(filter(None, [saved.country, saved.region, saved.city]))
+    return address
+
+
+def is_turkey(order) -> bool:
+    """Клиент в Турции: в адресе Турция или её крупный город, либо телефон +90.
+
+    Россия или Казахстан в адресе — не Турция, даже при +90.
+    """
+    address = _address(order)
+    if _RUSSIA_RE.search(address) or _KAZAKHSTAN_RE.search(address):
+        return False
+    if _TURKEY_RE.search(address):
+        return True
+    raw = "".join((order.contact_phone or "").split())
+    digits = re.sub(r"\D", "", raw)
+    return digits.startswith("90") and (raw.startswith("+") or len(digits) == 12)
+
+
+def client_locale(order) -> str:
+    """Язык сообщения: клиенту в Турции — всегда английский, иначе язык заявки."""
+    return "en" if is_turkey(order) else message_locale(order.locale)
+
+
+def is_abroad(order) -> bool:
+    """Клиент вне России. Казахстан и Турция — тоже вне России.
+
+    Порядок: в адресе «Россия», «Russia», «РФ» — Россия; «Казахстан», «Kazakhstan», «KZ» —
+    вне России; Турция (is_turkey) — вне России; иначе по телефону: +7 (и 10 цифр без кода на 9)
+    — Россия, кроме казахстанских +7 6xx и +7 7xx.
+    Без телефона и адреса — Россия, как было до второго варианта текста.
+    """
+    raw = "".join((order.contact_phone or "").split())
+    digits = re.sub(r"\D", "", raw)
+    address = _address(order)
     if _RUSSIA_RE.search(address):
         return False
-    if _KAZAKHSTAN_RE.search(address):
+    if _KAZAKHSTAN_RE.search(address) or is_turkey(order):
         return True
     if not digits and not address.strip():
         return False
@@ -135,7 +166,7 @@ def build_client_message(key: str, order) -> tuple[str, bool]:
     template = ClientMessageTemplate.objects.filter(key=key).first()
     if template is None:
         return "", False
-    en = message_locale(order.locale) == "en"
+    en = client_locale(order) == "en"
     text = (template.text_en if en else "") or template.text_ru
     # Вариант «вне России» на языке заявки; пустое поле — обычный текст
     abroad_text = (template.text_en_abroad if en else template.text_ru_abroad) if is_abroad(order) else ""
