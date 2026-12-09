@@ -219,6 +219,12 @@ def test_english_message_takes_medicine_name_from_domain_record(django_assert_ma
     ("+79990001122", "Almaty, KZ", True),
     ("+7 701 123 45 67", "Россия, Омск", False),
     ("+7 727 000 00 00", "Russia, Omsk", False),
+    # 10 цифр без кода и «+»: 9… — российский мобильный, 6…/7… — Казахстан, прочие — не +7
+    ("9121234567", "Екатеринбург, улица Ленина 1", False),
+    ("7011234567", "", True),
+    ("996555123456", "", True),
+    ("0661234567", "", True),
+    ("0601020304", "", True),
 ])
 def test_abroad_rule_by_phone_and_address(phone, address, abroad):
     order = _order(contact_phone=phone, shipping_address_text=address)

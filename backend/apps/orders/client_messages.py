@@ -103,7 +103,8 @@ def is_abroad(order) -> bool:
     """Клиент вне России. Казахстан — тоже вне России: туда из Стамбула везёт курьер.
 
     Порядок: в адресе «Россия», «Russia», «РФ» — Россия; «Казахстан», «Kazakhstan», «KZ» —
-    вне России; иначе по телефону: +7 — Россия, кроме казахстанских +7 6xx и +7 7xx.
+    вне России; иначе по телефону: +7 (и 10 цифр без кода на 9) — Россия, кроме казахстанских
+    +7 6xx и +7 7xx.
     Без телефона и адреса — Россия, как было до второго варианта текста.
     """
     raw = "".join((order.contact_phone or "").split())
@@ -120,8 +121,11 @@ def is_abroad(order) -> bool:
         return False
     if raw.startswith("+"):
         national = digits[1:] if digits.startswith("7") else ""
+    elif len(digits) == 11 and digits[0] in "78":
+        national = digits[1:]
     else:
-        national = digits[1:] if len(digits) == 11 and digits[0] in "78" else ""
+        # 10 цифр без кода: 9… — российский мобильный, 6…/7… — Казахстан; прочие (066…, 060…) — не +7
+        national = digits if len(digits) == 10 and digits[0] in "967" else ""
     # +7 6xx и +7 7xx — номера Казахстана
     return not national or national[0] in "67"
 
