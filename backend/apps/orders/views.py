@@ -15,7 +15,9 @@ from drf_spectacular.utils import OpenApiExample, extend_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.renderers import StaticHTMLRenderer
 from rest_framework.response import Response
+from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
 from api.authentication import JWTSafeAuthentication
@@ -1728,17 +1730,24 @@ class OrderViewSet(viewsets.ViewSet):
         return Response(data)
 
     @extend_schema(description="Получить подготовленный чек по заказу", responses=OrderReceiptSerializer)
-    @action(detail=False, methods=['get'], url_path=r'receipt/(?P<number>[^/]+)')
+    # ?format=html DRF понимает как выбор рендерера: без HTML-рендерера страница чека отдавала 404
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path=r'receipt/(?P<number>[^/]+)',
+        renderer_classes=[*api_settings.DEFAULT_RENDERER_CLASSES, StaticHTMLRenderer],
+    )
     def receipt(self, request, number: str):
         order = self._get_order_for_user(request.user, number)
-        receipt = build_order_receipt_payload(order)
         if request.query_params.get('format') == 'html':
             locale = request.META.get('HTTP_ACCEPT_LANGUAGE', 'ru').split(',')[0].split('-')[0]
             if locale not in ('ru', 'en'):
                 locale = 'ru'
+            # Названия позиций — на языке страницы чека (перевод из записи раздела)
+            receipt = build_order_receipt_payload(order, locale=locale)
             html = render_receipt_html(order, receipt, locale=locale)
             return HttpResponse(html)
-        serializer = OrderReceiptSerializer(receipt)
+        serializer = OrderReceiptSerializer(build_order_receipt_payload(order))
         return Response(serializer.data)
 
     @extend_schema(description="Отправить чек по email", request=None, responses=None)

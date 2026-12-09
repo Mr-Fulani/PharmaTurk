@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from apps.orders.services import (
     _receipt_item_name,
     _serialize_product_translations,
@@ -75,3 +77,42 @@ def test_admin_shows_payment_method_language_and_supplier_flag_in_russian():
     inline = OrderItemInline(Order, AdminSite())
     assert str(inline.supplier_confirmation_text(SimpleNamespace(supplier_confirmation_required=False))) == "Нет"
     assert str(inline.supplier_confirmation_text(SimpleNamespace(supplier_confirmation_required=True))) == "Да"
+
+
+@pytest.mark.django_db
+def test_receipt_page_in_english_shows_domain_names():
+    """Страница чека на сайте (format=html, Accept-Language: en) — английские названия из записи раздела."""
+    from decimal import Decimal
+    from unittest.mock import patch
+    from uuid import uuid4
+
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from apps.catalog.models import MedicineProduct, MedicineProductTranslation
+    from apps.orders.models import Order, OrderItem
+    from apps.orders.views import OrderViewSet
+    from apps.users.models import User
+
+    user = User.objects.create_user(username=f"u{uuid4().hex[:8]}", email=f"{uuid4().hex[:8]}@test.local", password="x" * 20)
+    medicine = MedicineProduct.objects.create(name="АТАРАКС", slug=f"atarax-{uuid4().hex}")
+    medicine.refresh_from_db()
+    MedicineProductTranslation.objects.create(product=medicine, locale="en", name="ATARAX (hydroxyzine)")
+    order = Order.objects.create(
+        user=user, number=f"RC{uuid4().hex[:8]}", subtotal_amount=Decimal("10"), total_amount=Decimal("10"),
+        currency="USD", contact_name="Ali", contact_phone="+971501234567",
+    )
+    OrderItem.objects.create(order=order, product=medicine.base_product, product_name="АТАРАКС", quantity=1,
+                             price=Decimal("10"), total=Decimal("10"))
+    # Как в роутере: настройки action (рендереры) передаются во view
+    view = OrderViewSet.as_view({"get": "receipt"}, **OrderViewSet.receipt.kwargs)
+
+    def call(lang):
+        request = APIRequestFactory().get(f"/receipt/{order.number}", {"format": "html"}, HTTP_ACCEPT_LANGUAGE=lang)
+        force_authenticate(request, user=user)
+        with patch("apps.orders.views.render_receipt_html", return_value="ok") as render:
+            response = view(request, number=order.number)
+        assert response.status_code == 200
+        return render.call_args.args[1]["items"][0]["product_name"]
+
+    assert call("en-US,en;q=0.9") == "ATARAX (hydroxyzine)"
+    assert call("ru") == "АТАРАКС"

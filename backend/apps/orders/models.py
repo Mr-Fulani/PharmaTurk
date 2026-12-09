@@ -1015,6 +1015,17 @@ class ClientMessageTemplate(models.Model):
         _("Текст по-английски"), blank=True,
         help_text=_("Для заявок, оформленных на английской версии сайта. Пусто — уйдёт русский текст."),
     )
+    text_ru_abroad = models.TextField(
+        _("Текст по-русски — клиент вне России"), blank=True,
+        help_text=_(
+            "Если телефон заявки не российский (+7) и в адресе нет «Россия», «Russia», «РФ». "
+            "Пусто — уйдёт обычный текст по-русски."
+        ),
+    )
+    text_en_abroad = models.TextField(
+        _("Текст по-английски — клиент вне России"), blank=True,
+        help_text=_("Английская заявка клиента вне России. Пусто — уйдёт обычный английский текст."),
+    )
     updated_at = models.DateTimeField(_("Дата обновления"), auto_now=True)
 
     class Meta:
