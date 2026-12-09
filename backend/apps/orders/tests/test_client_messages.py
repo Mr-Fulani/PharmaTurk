@@ -10,7 +10,7 @@ from django.contrib.admin.sites import AdminSite
 from django.core.cache import cache
 
 from apps.orders.admin import ClientMessageTemplateAdmin
-from apps.orders.client_messages import build_client_message, is_abroad, is_turkey, render_client_message, review_link
+from apps.orders.client_messages import build_client_message, is_abroad, render_client_message, review_link
 from apps.orders.models import ClientMessageTemplate, Order, OrderItem, SourcingRequest
 from apps.orders.sourcing import create_order_for_sourcing_request
 from apps.orders.telegram_buttons import order_keyboard
@@ -236,60 +236,6 @@ def test_kazakhstan_client_gets_russian_abroad_text():
     text, abroad = build_client_message("shipped", _order(contact_phone="+77011234567"))
 
     assert abroad is True and "прибудет в вашу страну" in text
-
-
-@pytest.mark.parametrize("phone, address, turkey", [
-    ("+79990001122", "Г. Истамбул. Гостиница", True),
-    ("+90 532 111 22 33", "", True),
-    ("905321112233", "", True),
-    ("", "İzmir, Konak", True),
-    ("", "Анталья, отель", True),
-    ("+90 532 111 22 33", "Россия, Москва", False),
-    ("+90 532 111 22 33", "Казахстан, Алматы", False),
-    ("+971501234567", "UAE, Dubai", False),
-    ("+79990001122", "", False),
-])
-def test_turkey_rule_by_address_and_phone(phone, address, turkey):
-    assert is_turkey(_order(contact_phone=phone, shipping_address_text=address)) is turkey
-
-
-def test_turkey_client_always_gets_english_abroad_text():
-    from apps.catalog.models import MedicineProduct, MedicineProductTranslation
-
-    hotel = _order(shipping_address_text="Г. Истамбул. Гостиница")  # заявка по-русски
-    medicine = MedicineProduct.objects.create(name="АТАРАКС", slug=f"atarax-{next(_seq)}-tr")
-    medicine.refresh_from_db()
-    MedicineProductTranslation.objects.create(product=medicine, locale="en", name="ATARAX (hydroxyzine)")
-    OrderItem.objects.create(order=hotel, product=medicine.base_product, product_name="АТАРАКС", quantity=1,
-                             price=Decimal("10"), total=Decimal("10"))
-
-    text, abroad = build_client_message("air", hotel)
-    assert abroad is True and "by local post" in text and "Your order:" in text
-    assert "• ATARAX (hydroxyzine) × 1" in text and "Доставка" not in text
-    assert "https://mudaroba.test/en/testimonials?action=add&k=" in render_client_message("review", hotel)
-
-    plus90 = _order(contact_phone="+905321112233")
-    assert build_client_message("shipped", plus90)[0].startswith("Hello, Иван Петров! Your order No.")
-    # Пустой английский вариант «вне России» — обычный английский текст
-    ClientMessageTemplate.objects.filter(key="shipped").update(text_en_abroad="")
-    assert "arrives in Russia" in build_client_message("shipped", plus90)[0]
-
-    moscow = _order(contact_phone="+905321112233", shipping_address_text="Россия, Москва")
-    text, abroad = build_client_message("air", moscow)
-    assert abroad is False and "СДЭК" in text
-
-    dubai = _order(contact_phone="+971501234567", shipping_address_text="UAE, Dubai")
-    text, abroad = build_client_message("air", dubai)
-    assert abroad is True and "местной почтой" in text
-
-
-def test_bot_marks_turkey_variant(telegram):
-    order = _order(contact_phone="+905321112233")
-
-    _press(f"o:{order.id}:new:t:shipped")
-
-    sent = _calls(telegram, "sendMessage")[0]
-    assert f"<b>Заказ отправлен</b> (вариант: вне России, по-английски — Турция) · заявка №{order.number}" in sent["text"]
 
 
 def test_client_abroad_gets_abroad_texts_and_russia_keeps_regular():
