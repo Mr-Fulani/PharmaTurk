@@ -217,10 +217,11 @@ class ClientMessageTemplateAdmin(admin.ModelAdmin):
 
         return (
             (None, {
-                "fields": ("key", "text_ru", "text_en", "updated_at"),
+                "fields": ("key", "text_ru", "text_en", "text_ru_abroad", "text_en_abroad", "updated_at"),
                 "description": _(
                     "Бот клиенту ничего не отправляет: он показывает этот текст менеджеру в чате заявок, "
-                    "менеджер копирует и отправляет сам. Что можно вставить в текст: "
+                    "менеджер копирует и отправляет сам. Тексты «клиент вне России» бот берёт, если телефон "
+                    "заявки не российский (+7) и в адресе нет «Россия», «Russia», «РФ». Что можно вставить в текст: "
                 ) + PLACEHOLDERS_HELP,
             }),
         )

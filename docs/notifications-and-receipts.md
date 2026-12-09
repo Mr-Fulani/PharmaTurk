@@ -291,7 +291,8 @@ Telegram»). Там же кнопка «📝 Сообщение клиенту»
 
 Из-за текущего префикса router фактические маршруты имеют двойное `orders`:
 
-- `GET /api/orders/orders/receipt/{number}?format=html`;
+- `GET /api/orders/orders/receipt/{number}?format=html` — язык страницы по `Accept-Language`
+  (`ru`/`en`); в английской названия позиций берутся из перевода записи раздела, как в PDF;
 - `POST /api/orders/orders/send-receipt/{number}`.
 
 Оба endpoint требуют JWT и возвращают/отправляют чек только владельцу заказа.

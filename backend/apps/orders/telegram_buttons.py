@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from apps.users.models import User
 
-from .client_messages import render_client_message
+from .client_messages import ABROAD_MARK, build_client_message
 from .contacts import contact_links, contact_message, order_item_names
 from .models import ClientMessageTemplate, Order
 from .processing import change_processing
@@ -303,14 +303,15 @@ def _send_client_message(message: dict, order, key: str) -> tuple[str, bool]:
     Текст идёт блоком <pre>: нажатие копирует его целиком и без разметки. Кнопки открывают
     чат с клиентом — с уже набранным текстом, если ссылка с ним не слишком длинная.
     """
-    text = render_client_message(key, order) if key in ClientMessageTemplate.Key.values else ""
+    text, abroad = build_client_message(key, order) if key in ClientMessageTemplate.Key.values else ("", False)
     if not text:
         return "Текст этого сообщения не найден. Проверьте «Готовые сообщения клиенту» в админке.", True
     h = _tg_html_escape
     payload = {
         "chat_id": (message.get("chat") or {}).get("id"),
         "text": (
-            f"✉️ <b>{h(ClientMessageTemplate.Key(key).label)}</b> · заявка №{h(order.number)}\n"
+            f"✉️ <b>{h(ClientMessageTemplate.Key(key).label)}</b>"
+            f"{f' (вариант: {ABROAD_MARK})' if abroad else ''} · заявка №{h(order.number)}\n"
             "Нажмите на текст — он скопируется. Клиенту его отправляете вы, бот клиенту не пишет.\n\n"
             f"<pre>{h(text)}</pre>"
         ),

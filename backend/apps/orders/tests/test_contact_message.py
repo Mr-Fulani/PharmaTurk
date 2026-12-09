@@ -72,14 +72,19 @@ def test_english_language_variants(locale):
     assert contact_message("Ivan", "REQ-1", locale=locale).startswith("Hello Ivan!")
 
 
-def test_english_item_names_come_from_translations_in_one_query():
+def test_english_item_names_come_from_translations():
     items = [
         SimpleNamespace(product_id=1, product_name="Парол"),
         SimpleNamespace(product_id=2, product_name="Нурофен"),
         SimpleNamespace(product_id=None, product_name="Без товара"),
     ]
     assert order_item_names(items, "ru") == ["Парол", "Нурофен", "Без товара"]
-    with patch("apps.catalog.models.ProductTranslation.objects") as objects:
+    # Обычные товары без записи раздела: переводы только из общей карточки
+    with (
+        patch("apps.catalog.models.ProductTranslation.objects") as objects,
+        patch("apps.catalog.models.Product.objects") as products,
+    ):
+        products.filter.return_value.values_list.return_value = [(1, "general"), (2, "general")]
         objects.filter.return_value.exclude.return_value.values_list.return_value = [(1, "Parol")]
         # Перевод есть только у первой позиции: остальные остаются как есть
         assert order_item_names(items, "en") == ["Parol", "Нурофен", "Без товара"]

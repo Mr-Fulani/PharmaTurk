@@ -120,18 +120,40 @@ def message_locale(locale) -> str:
 
 
 def order_item_names(items, locale) -> list[str]:
-    """Названия позиций для черновика; в английском — перевод товара, если он есть (один запрос)."""
+    """Названия позиций для черновика; в английском — перевод товара, если он есть.
+
+    Порядок: перевод в записи раздела (лекарства, БАДы и др. хранят его там) → перевод общей
+    карточки → название из заявки. Запросы — по одному на раздел, а не на позицию.
+    """
     items = list(items)
     translated = {}
     product_ids = [item.product_id for item in items if getattr(item, "product_id", None)]
     if message_locale(locale) == "en" and product_ids:
-        from apps.catalog.models import ProductTranslation
+        from apps.catalog.domain_sync import domain_models
+        from apps.catalog.models import Product, ProductTranslation
 
         translated = dict(
             ProductTranslation.objects.filter(product_id__in=product_ids, locale="en")
             .exclude(name="")
             .values_list("product_id", "name")
         )
+        by_type = {}
+        for product_id, product_type in Product.objects.filter(pk__in=product_ids).values_list("id", "product_type"):
+            by_type.setdefault(str(product_type or "").replace("-", "_"), []).append(product_id)
+        models = domain_models()
+        for product_type, ids in by_type.items():
+            model = models.get(product_type)
+            if model is None:
+                continue
+            relation = model._meta.get_field("translations")
+            parent = relation.field.name
+            translated.update(
+                relation.related_model.objects.filter(
+                    **{f"{parent}__base_product_id__in": ids}, locale="en"
+                )
+                .exclude(name="")
+                .values_list(f"{parent}__base_product_id", "name")
+            )
     return [translated.get(getattr(item, "product_id", None)) or item.product_name for item in items]
 
 

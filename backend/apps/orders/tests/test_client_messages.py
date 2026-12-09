@@ -10,7 +10,7 @@ from django.contrib.admin.sites import AdminSite
 from django.core.cache import cache
 
 from apps.orders.admin import ClientMessageTemplateAdmin
-from apps.orders.client_messages import render_client_message, review_link
+from apps.orders.client_messages import build_client_message, is_abroad, render_client_message, review_link
 from apps.orders.models import ClientMessageTemplate, Order, OrderItem, SourcingRequest
 from apps.orders.sourcing import create_order_for_sourcing_request
 from apps.orders.telegram_buttons import order_keyboard
@@ -173,6 +173,99 @@ def test_english_order_gets_english_text_and_falls_back_to_russian():
 
     ClientMessageTemplate.objects.filter(key="shipped").update(text_en="")
     assert render_client_message("shipped", order).startswith("Здравствуйте, Иван Петров!")
+
+
+def test_english_message_takes_medicine_name_from_domain_record(django_assert_max_num_queries):
+    from uuid import uuid4
+
+    from apps.catalog.models import MedicineProduct, MedicineProductTranslation, SupplementProduct, SupplementProductTranslation
+    from apps.orders.contacts import order_item_names
+
+    medicine = MedicineProduct.objects.create(name="АТАРАКС", slug=f"atarax-{uuid4().hex}")
+    medicine.refresh_from_db()
+    MedicineProductTranslation.objects.create(product=medicine, locale="en", name="ATARAX (hydroxyzine)")
+    supplement = SupplementProduct.objects.create(name="Омега-3", slug=f"omega-{uuid4().hex}")
+    supplement.refresh_from_db()
+    SupplementProductTranslation.objects.create(product=supplement, locale="en", name="Omega-3 Fish Oil")
+    order = _order(items=(), locale="en")
+    for product in (medicine.base_product, supplement.base_product):
+        OrderItem.objects.create(order=order, product=product, product_name=product.name, quantity=1,
+                                 price=Decimal("10"), total=Decimal("10"))
+    OrderItem.objects.create(order=order, product_name="Без карточки", quantity=1, price=Decimal("5"), total=Decimal("5"))
+    items = list(order.items.order_by("id"))
+
+    # Запросы — по одному на раздел, не на позицию
+    with django_assert_max_num_queries(4):
+        assert order_item_names(items, "en") == ["ATARAX (hydroxyzine)", "Omega-3 Fish Oil", "Без карточки"]
+    assert order_item_names(items, "ru") == ["АТАРАКС", "Омега-3", "Без карточки"]
+    text = render_client_message("air", order)
+    assert "• ATARAX (hydroxyzine) × 1" in text and "• Omega-3 Fish Oil × 1" in text
+
+
+@pytest.mark.parametrize("phone, address, abroad", [
+    ("+971 50 123 4567", "UAE, Dubai, Marina 5", True),
+    ("+971501234567", "", True),
+    ("", "UAE, Dubai", True),
+    ("+7 999 000-11-22", "", False),
+    ("8 (999) 000-11-22", "", False),
+    ("+971501234567", "Россия, Москва, ул. Ленина 1", False),
+    ("+905321112233", "Moscow, Russia", False),
+    ("", "Казань, РФ", False),
+    ("", "", False),
+])
+def test_abroad_rule_by_phone_and_address(phone, address, abroad):
+    order = _order(contact_phone=phone, shipping_address_text=address)
+
+    assert is_abroad(order) is abroad
+
+
+def test_client_abroad_gets_abroad_texts_and_russia_keeps_regular():
+    dubai = _order(contact_phone="+971501234567", shipping_address_text="UAE, Dubai", locale="en")
+    moscow = _order(locale="en")
+
+    text, abroad = build_client_message("air", dubai)
+    assert abroad is True
+    assert "courier flying to your country" in text and "by local post" in text and "CDEK" not in text
+    assert "Your order:\n• PAROL 500 mg × 2" in text and "air delivery takes 3 to 14 days" in text
+    ground, _ = build_client_message("ground", dubai)
+    assert "(ground)" in ground and "14 to 21 days" in ground
+    assert build_client_message("shipped", dubai)[0] == (
+        f"Hello, Иван Петров! Your order No. {dubai.number} has been sent from Istanbul. As soon as it arrives in "
+        "your country and is forwarded to your address, I will send you the tracking number. Delivery within your "
+        "country is paid on receipt. If you have any questions, just write."
+    )
+    ru_text, _ = build_client_message("air", _order(contact_phone="+971501234567"))
+    assert "местной почтой" in ru_text and "СДЭК" not in ru_text
+
+    text, abroad = build_client_message("air", moscow)
+    assert abroad is False and "CDEK" in text
+
+
+def test_empty_abroad_field_falls_back_to_regular_text():
+    dubai = _order(contact_phone="+971501234567")
+
+    # Просьба об отзыве — без варианта «вне России»
+    text, abroad = build_client_message("review", dubai)
+    assert abroad is False and text.startswith("Здравствуйте, Иван Петров! Надеюсь")
+    ClientMessageTemplate.objects.filter(key="shipped").update(text_ru_abroad="")
+    text, abroad = build_client_message("shipped", dubai)
+    assert abroad is False and "прибудет в Россию" in text
+
+
+def test_abroad_migration_leaves_regular_texts_untouched():
+    for template in ClientMessageTemplate.objects.all():
+        assert "СДЭК" in template.text_ru or template.key in ("shipped", "review")
+        assert "СДЭК" not in template.text_ru_abroad and "Russia" not in template.text_en_abroad
+    assert not ClientMessageTemplate.objects.get(key="review").text_ru_abroad
+
+
+def test_bot_marks_abroad_variant_next_to_title(telegram):
+    order = _order(contact_phone="+971501234567", shipping_address_text="UAE, Dubai")
+
+    _press(f"o:{order.id}:new:t:shipped")
+
+    sent = _calls(telegram, "sendMessage")[0]
+    assert f"<b>Заказ отправлен</b> (вариант: вне России) · заявка №{order.number}" in sent["text"]
 
 
 def test_edited_template_is_used_and_unknown_placeholder_survives():

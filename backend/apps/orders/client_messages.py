@@ -38,6 +38,8 @@ WORDS = {
 }
 _PLACEHOLDER_RE = re.compile(r"\{([^{}\n]+)\}")
 _NAME_RE = re.compile(r",?[ \t]*\{\s*имя\s*\}", re.IGNORECASE)
+_RUSSIA_RE = re.compile(r"росси|russia|\bрф\b", re.IGNORECASE)
+ABROAD_MARK = "вне России"
 
 
 def _values(order) -> dict:
@@ -96,12 +98,36 @@ def review_link(order) -> str:
     return f"{settings.SITE_URL}{prefix}/testimonials?action=add&k={order.review_token}"
 
 
-def render_client_message(key: str, order) -> str:
-    """Текст сообщения клиенту по шаблону key; пустая строка, если шаблона нет или он пуст."""
+def is_abroad(order) -> bool:
+    """Клиент вне России: телефон не российский (+7, 8…) и в адресе нет «Россия», «Russia», «РФ».
+
+    Без телефона и адреса — Россия, как было до второго варианта текста.
+    """
+    raw = "".join((order.contact_phone or "").split())
+    digits = re.sub(r"\D", "", raw)
+    address = order.shipping_address_text or ""
+    if order.shipping_address_id and order.shipping_address:
+        saved = order.shipping_address
+        address += " " + " ".join(filter(None, [saved.country, saved.region, saved.city]))
+    if not digits and not address.strip():
+        return False
+    if raw.startswith("+"):
+        russian_phone = digits.startswith("7")
+    else:
+        russian_phone = len(digits) == 11 and digits[0] in "78"
+    return not (russian_phone or _RUSSIA_RE.search(address))
+
+
+def build_client_message(key: str, order) -> tuple[str, bool]:
+    """(текст сообщения по шаблону key, взят ли вариант «вне России»); ("", False) — шаблона нет или он пуст."""
     template = ClientMessageTemplate.objects.filter(key=key).first()
     if template is None:
-        return ""
-    text = (template.text_en if message_locale(order.locale) == "en" else "") or template.text_ru
+        return "", False
+    en = message_locale(order.locale) == "en"
+    text = (template.text_en if en else "") or template.text_ru
+    # Вариант «вне России» на языке заявки; пустое поле — обычный текст
+    abroad_text = (template.text_en_abroad if en else template.text_ru_abroad) if is_abroad(order) else ""
+    text = abroad_text or text
     values = _values(order)
     if not values["имя"]:
         text = _NAME_RE.sub("", text)
@@ -115,4 +141,9 @@ def render_client_message(key: str, order) -> str:
 
     text = _PLACEHOLDER_RE.sub(_fill, text)
     # Пропущенный блок товаров не должен оставлять дыру из пустых строк
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
+    return re.sub(r"\n{3,}", "\n\n", text).strip(), bool(abroad_text)
+
+
+def render_client_message(key: str, order) -> str:
+    """Текст сообщения клиенту по шаблону key; пустая строка, если шаблона нет или он пуст."""
+    return build_client_message(key, order)[0]
