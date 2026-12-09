@@ -212,11 +212,24 @@ def test_english_message_takes_medicine_name_from_domain_record(django_assert_ma
     ("+905321112233", "Moscow, Russia", False),
     ("", "Казань, РФ", False),
     ("", "", False),
+    # Казахстан — вне России: туда из Стамбула тоже везёт курьер
+    ("+7 701 123 45 67", "", True),
+    ("87011234567", "", True),
+    ("+7 999 000-11-22", "Казахстан, Алматы, ул. Абая 1", True),
+    ("+79990001122", "Almaty, KZ", True),
+    ("+7 701 123 45 67", "Россия, Омск", False),
+    ("+7 727 000 00 00", "Russia, Omsk", False),
 ])
 def test_abroad_rule_by_phone_and_address(phone, address, abroad):
     order = _order(contact_phone=phone, shipping_address_text=address)
 
     assert is_abroad(order) is abroad
+
+
+def test_kazakhstan_client_gets_russian_abroad_text():
+    text, abroad = build_client_message("shipped", _order(contact_phone="+77011234567"))
+
+    assert abroad is True and "прибудет в вашу страну" in text
 
 
 def test_client_abroad_gets_abroad_texts_and_russia_keeps_regular():

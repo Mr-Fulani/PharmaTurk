@@ -39,6 +39,7 @@ WORDS = {
 _PLACEHOLDER_RE = re.compile(r"\{([^{}\n]+)\}")
 _NAME_RE = re.compile(r",?[ \t]*\{\s*имя\s*\}", re.IGNORECASE)
 _RUSSIA_RE = re.compile(r"росси|russia|\bрф\b", re.IGNORECASE)
+_KAZAKHSTAN_RE = re.compile(r"казахстан|kazakhstan|\bkz\b", re.IGNORECASE)
 ABROAD_MARK = "вне России"
 
 
@@ -99,8 +100,10 @@ def review_link(order) -> str:
 
 
 def is_abroad(order) -> bool:
-    """Клиент вне России: телефон не российский (+7, 8…) и в адресе нет «Россия», «Russia», «РФ».
+    """Клиент вне России. Казахстан — тоже вне России: туда из Стамбула везёт курьер.
 
+    Порядок: в адресе «Россия», «Russia», «РФ» — Россия; «Казахстан», «Kazakhstan», «KZ» —
+    вне России; иначе по телефону: +7 — Россия, кроме казахстанских +7 6xx и +7 7xx.
     Без телефона и адреса — Россия, как было до второго варианта текста.
     """
     raw = "".join((order.contact_phone or "").split())
@@ -109,13 +112,18 @@ def is_abroad(order) -> bool:
     if order.shipping_address_id and order.shipping_address:
         saved = order.shipping_address
         address += " " + " ".join(filter(None, [saved.country, saved.region, saved.city]))
+    if _RUSSIA_RE.search(address):
+        return False
+    if _KAZAKHSTAN_RE.search(address):
+        return True
     if not digits and not address.strip():
         return False
     if raw.startswith("+"):
-        russian_phone = digits.startswith("7")
+        national = digits[1:] if digits.startswith("7") else ""
     else:
-        russian_phone = len(digits) == 11 and digits[0] in "78"
-    return not (russian_phone or _RUSSIA_RE.search(address))
+        national = digits[1:] if len(digits) == 11 and digits[0] in "78" else ""
+    # +7 6xx и +7 7xx — номера Казахстана
+    return not national or national[0] in "67"
 
 
 def build_client_message(key: str, order) -> tuple[str, bool]:
