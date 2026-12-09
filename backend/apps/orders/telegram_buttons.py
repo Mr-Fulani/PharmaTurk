@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from apps.users.models import User
 
-from .client_messages import ABROAD_MARK, build_client_message
+from .client_messages import ABROAD_MARK, TURKEY_MARK, build_client_message, is_turkey
 from .contacts import contact_links, contact_message, order_item_names
 from .models import ClientMessageTemplate, Order
 from .processing import change_processing
@@ -304,6 +304,8 @@ def _send_client_message(message: dict, order, key: str) -> tuple[str, bool]:
     чат с клиентом — с уже набранным текстом, если ссылка с ним не слишком длинная.
     """
     text, abroad = build_client_message(key, order) if key in ClientMessageTemplate.Key.values else ("", False)
+    # Какой вариант взят — менеджер заметит, если правило ошиблось
+    variant = ", ".join(filter(None, [ABROAD_MARK if abroad else "", TURKEY_MARK if text and is_turkey(order) else ""]))
     if not text:
         return "Текст этого сообщения не найден. Проверьте «Готовые сообщения клиенту» в админке.", True
     h = _tg_html_escape
@@ -311,7 +313,7 @@ def _send_client_message(message: dict, order, key: str) -> tuple[str, bool]:
         "chat_id": (message.get("chat") or {}).get("id"),
         "text": (
             f"✉️ <b>{h(ClientMessageTemplate.Key(key).label)}</b>"
-            f"{f' (вариант: {ABROAD_MARK})' if abroad else ''} · заявка №{h(order.number)}\n"
+            f"{f' (вариант: {variant})' if variant else ''} · заявка №{h(order.number)}\n"
             "Нажмите на текст — он скопируется. Клиенту его отправляете вы, бот клиенту не пишет.\n\n"
             f"<pre>{h(text)}</pre>"
         ),
