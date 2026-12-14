@@ -1,0 +1,709 @@
+"""«Черновик ИИ»: Claude готовит менеджеру черновик ответа клиенту по заявке.
+
+Кнопка под уведомлением о заявке в Telegram-чате заявок (apps/orders/telegram_buttons.py) ставит
+фоновую задачу; задача собирает данные заявки без контактов клиента, даёт Claude функции нашего
+каталога (только чтение), проверяет ответ кодом и присылает в тот же чат черновик и сводку для
+менеджера. Клиенту бот не пишет: текст копирует и отправляет менеджер.
+
+Что уходит в Claude: товары, количества, цены и суммы заявки, язык, «Россия / вне России», страна и
+город сохранённого адреса, комментарий без телефонов, e-mail и ников. Имя и номер заявки
+подставляются в готовый текст уже у нас. Аналоги лекарств отбирает код (то же вещество, та же
+дозировка, та же форма), модель только выбирает из готового списка.
+
+Включение, лимиты и модель — settings.ORDER_AI_DRAFT; расход каждого черновика — запись AIRun
+(«AI-прогоны» в админке). Описание — docs/ORDER_PROCESSING.md, «Черновик ИИ».
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+
+import anthropic
+from django.conf import settings
+from django.core.cache import cache
+from django.db.models import Sum
+from django.utils import timezone
+
+from .client_messages import build_client_message, is_abroad
+from .contacts import message_locale
+from .models import ClientMessageTemplate, Order
+
+logger = logging.getLogger(__name__)
+
+HEADER = "✉️ Черновик ИИ — проверьте перед отправкой"
+LOCK_SECONDS = 10 * 60
+SEARCH_LIMIT = 8
+ANALOG_LIMIT = 5
+MAX_TOKENS = 8000
+CLIENT_TEXT_LIMIT = 3000
+# Модели, у которых есть серверная подстраховка на случай отказа (fallbacks="default")
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+FALLBACK_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2")
+# Запасная цена за 1M токенов, если модели нет в AI_CONFIG["PRICING"]: лимит не должен обнуляться
+UNKNOWN_PRICE = {"input": 10.0, "cached_input": 1.0, "output": 50.0}
+
+
+class DraftError(Exception):
+    """Черновик не получился; текст — для менеджера, простыми словами. spent — уже потрачено."""
+
+    def __init__(self, message: str, spent: Decimal = Decimal("0")):
+        super().__init__(message)
+        self.spent = spent
+
+
+def draft_settings() -> dict:
+    return {
+        "ENABLED": False, "MODEL": "claude-opus-5-5", "EFFORT": "medium",
+        "MAX_USD_PER_DRAFT": 0.5, "MAX_USD_PER_DAY": 5.0, "MAX_STEPS": 8,
+        **(getattr(settings, "ORDER_AI_DRAFT", None) or {}),
+    }
+
+
+def is_enabled() -> bool:
+    return bool(draft_settings()["ENABLED"])
+
+
+def lock_key(order_id) -> str:
+    return f"order_ai_draft:{order_id}"
+
+
+def spent_today() -> Decimal:
+    """Сколько черновики стоили с начала суток (по времени сайта)."""
+    from apps.ai.models import AIRun
+
+    start = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+    total = AIRun.objects.filter(kind=AIRun.Kind.ORDER_DRAFT, created_at__gte=start).aggregate(s=Sum("cost_usd"))["s"]
+    return total or Decimal("0")
+
+
+def day_limit_reached() -> bool:
+    """Новый черновик не начинается, если вместе с его пределом сутки выйдут за лимит."""
+    conf = draft_settings()
+    return spent_today() + Decimal(str(conf["MAX_USD_PER_DRAFT"])) > Decimal(str(conf["MAX_USD_PER_DAY"]))
+
+
+# --- данные заявки без персональных данных ------------------------------------------------------
+
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_CONTACT_LINK_RE = re.compile(r"(?:https?://)?(?:t\.me|wa\.me|api\.whatsapp\.com|telegram\.me)/\S*", re.IGNORECASE)
+_NICK_RE = re.compile(r"(?<![\w.])@[A-Za-z0-9_]{3,}")
+# Телефон: 7+ цифр подряд с пробелами, скобками, дефисами, с «+» или без
+_PHONE_RE = re.compile(r"\+?\d[\d\s()\-]{5,}\d")
+
+
+def redact_contacts(text: str) -> str:
+    """Комментарий без телефонов, e-mail, ников и ссылок на мессенджеры."""
+    text = _EMAIL_RE.sub("[e-mail]", text or "")
+    text = _CONTACT_LINK_RE.sub("[контакт]", text)
+    text = _NICK_RE.sub("[контакт]", text)
+    return _PHONE_RE.sub(
+        lambda m: "[телефон]" if len(re.sub(r"\D", "", m.group(0))) >= 7 else m.group(0), text
+    )
+
+
+def _region(order) -> dict:
+    """Россия / вне России (как у готовых сообщений) и страна с городом сохранённого адреса — без улицы."""
+    region = {"region": "вне России" if is_abroad(order) else "Россия"}
+    saved = order.shipping_address if order.shipping_address_id else None
+    if saved is not None:
+        region.update({k: v for k, v in (("country", saved.country), ("city", saved.city)) if v})
+    return region
+
+
+def delivery_template_key(order) -> str:
+    method = (order.shipping_method or "").lower()
+    if "air" in method or "авиа" in method:
+        return ClientMessageTemplate.Key.DELIVERY_AIR
+    if "ground" in method or "назем" in method:
+        return ClientMessageTemplate.Key.DELIVERY_GROUND
+    return ""
+
+
+NUMBER_MARK = "{номер}"
+
+
+def delivery_template(order) -> tuple[str, str]:
+    """(ключ, текст готового сообщения о доставке) без имени и номера заявки; ("", "") — шаблона нет.
+
+    Номер заменён меткой {номер}, имя убрано («Здравствуйте!»): их вставляет finalize_text.
+    """
+    key = delivery_template_key(order)
+    if not key:
+        return "", ""
+    anonymous = copy.copy(order)
+    anonymous.contact_name = ""
+    anonymous.number = NUMBER_MARK
+    text, _abroad = build_client_message(key, anonymous)
+    return (key, text) if text else ("", "")
+
+
+def _money(value) -> str | None:
+    return None if value in (None, "") else str(value)
+
+
+def order_payload(order, catalog) -> dict:
+    """Всё, что о заявке уходит в Claude. Контактов клиента здесь нет — это проверяет тест."""
+    items = []
+    for item in order.items.all():
+        row = {
+            "product_name": " ".join(item.product_name.split()),
+            "size": item.chosen_size or None,
+            "quantity": item.quantity,
+            "price_in_order": _money(item.price) if item.price else None,
+            "line_total": _money(item.total) if item.price else None,
+        }
+        row["catalog"] = catalog.card(item.product) if item.product_id and item.product else None
+        items.append(row)
+    method = (order.shipping_method or "").lower()
+    return {
+        "kind": "find_product_request" if order.kind == Order.Kind.SOURCING else "cart",
+        "language": message_locale(order.locale),
+        "currency": order.currency,
+        "items": items,
+        "subtotal": _money(order.subtotal_amount),
+        "shipping": {"method": method or None, "amount": _money(order.shipping_amount) if order.shipping_amount else None},
+        "discount": _money(order.discount_amount) if order.discount_amount else None,
+        "total": _money(order.total_amount),
+        "client_comment": redact_contacts(order.comment).strip() or None,
+        **_region(order),
+    }
+
+
+# --- функции каталога (только чтение) ----------------------------------------------------------
+
+
+def _doses(text) -> list[str]:
+    from apps.ai.services.medicine_fact_check import extract_doses
+
+    return sorted(f"{number} {unit}" for number, unit in extract_doses(text))
+
+
+def _norm(value) -> str:
+    return " ".join(str(value or "").casefold().split())
+
+
+@dataclass
+class Catalog:
+    """Функции каталога для Claude. Цена — как на витрине, в валюте заявки."""
+
+    currency: str
+    analogs: dict = field(default_factory=dict)  # id аналога → {for, cheaper, original_available}
+
+    # Карточка товара
+
+    def _domain(self, product):
+        from apps.catalog.domain_sync import domain_models
+
+        model = domain_models().get(str(product.product_type or "").replace("-", "_"))
+        if model is None:
+            return None
+        return model.objects.filter(base_product_id=product.pk).defer("external_data").first()
+
+    def showcase_price(self, priced, product) -> Decimal | None:
+        """Цена витрины: курс и наценка сайта, как у корзины (cart_source_verification)."""
+        if not priced.price:
+            return None
+        from apps.catalog.utils.currency_converter import currency_converter
+        from apps.catalog.utils.product_markup import apply_product_markup
+
+        source_currency = priced.currency or "TRY"
+        try:
+            _, _, with_margin = currency_converter.convert_price(priced.price, source_currency, self.currency, apply_margin=True)
+            price = apply_product_markup(with_margin, product, priced.price, source_currency)
+            return Decimal(str(price)).quantize(Decimal("0.01"))
+        except (ValueError, InvalidOperation, ArithmeticError):
+            logger.warning("order_ai_draft: no price conversion %s → %s for product %s", source_currency, self.currency, product.pk)
+            return None
+
+    def card(self, product) -> dict:
+        domain = self._domain(product)
+        priced = domain if domain is not None and domain.price else product
+        price = self.showcase_price(priced, product)
+        available = bool(getattr(domain, "is_available", product.is_available)) and product.is_active
+        card = {
+            "id": product.pk,
+            "name": product.name,
+            "brand": getattr(product.brand, "name", None),
+            "type": product.product_type,
+            "category": getattr(product.category, "name", None),
+            "price": str(price) if price is not None else None,
+            "currency": self.currency if price is not None else None,
+            "availability": "в продаже" if available else "нет в наличии",
+        }
+        if price is None:
+            card["price_note"] = "цена по запросу"
+        if product.product_type == "medicines" and domain is not None:
+            card.update({
+                "active_ingredient": domain.active_ingredient or None,
+                "dosage_form": domain.get_dosage_form_display() if domain.dosage_form else None,
+                "strength": _doses(f"{domain.name} {product.name}") or None,
+                "package": domain.volume or None,
+                "prescription_required": domain.prescription_required,
+                "hospital_medicine": domain.is_hospital,
+                "import_restricted_countries": [c for c in (domain.import_restricted_countries or "").split(",") if c] or None,
+            })
+        elif domain is not None and getattr(domain, "volume", None):
+            card["package"] = domain.volume
+        return card
+
+    def _products(self):
+        from apps.catalog.models import Product
+        from apps.catalog.querysets import non_public_shadow_product_q
+
+        return (
+            Product.objects.filter(is_active=True)
+            .exclude(id__in=Product.objects.filter(non_public_shadow_product_q()).values("id"))
+            .select_related("brand", "category")
+        )
+
+    def search(self, query: str) -> list[dict]:
+        from apps.catalog.product_search import filter_by_search, order_by_relevance, search_plan
+
+        query = " ".join(str(query or "").split())[:100]
+        if len(query) < 2:
+            return []
+        plan = search_plan(query)
+        found = order_by_relevance(filter_by_search(self._products(), query, plan=plan), query, plan=plan)
+        return [self.card(product) for product in found[:SEARCH_LIMIT]]
+
+    def get(self, product_id) -> dict | None:
+        product = self._products().filter(pk=product_id).first()
+        return self.card(product) if product else None
+
+    # Аналоги: отбор делает код
+
+    def find_analogs(self, product_id) -> dict:
+        product = self._products().filter(pk=product_id).first()
+        if product is None:
+            return {"error": "товар не найден"}
+        original = self.card(product)
+        if product.product_type == "medicines":
+            candidates = self._medicine_candidates(product, original)
+            rule = "то же действующее вещество, та же дозировка и та же лекарственная форма"
+        else:
+            candidates = self._similar_candidates(product)
+            rule = "товары той же категории в продаже"
+        cards = []
+        for candidate in candidates:
+            card = self.card(candidate)
+            if product.product_type == "medicines" and not self.is_strict_medicine_analog(original, card):
+                continue
+            if card["availability"] == "в продаже":
+                cards.append(card)
+        cards.sort(key=lambda c: (Decimal(c["price"]) if c["price"] else Decimal("Infinity"), c["id"]))
+        cards = cards[:ANALOG_LIMIT]
+        original_price = Decimal(original["price"]) if original["price"] else None
+        for card in cards:
+            price = Decimal(card["price"]) if card["price"] else None
+            card["cheaper_than_ordered"] = bool(price is not None and original_price is not None and price < original_price)
+            self.analogs[card["id"]] = {
+                "for": product.pk, "cheaper": card["cheaper_than_ordered"],
+                "original_available": original["availability"] == "в продаже",
+            }
+        return {"for_product": original, "rule": rule, "analogs": cards}
+
+    def _medicine_candidates(self, product, original) -> list:
+        """Кандидаты из базы: то же вещество и та же форма, в продаже; дозу сверяет is_strict_medicine_analog.
+
+        Без вещества, формы или дозы у исходного аналогов нет: лучше ничего, чем не то.
+        """
+        from apps.catalog.models import MedicineProduct
+
+        domain = self._domain(product)
+        form = domain.dosage_form if domain is not None else ""
+        if not (_norm(original.get("active_ingredient")) and original.get("strength") and form):
+            return []
+        rows = (
+            MedicineProduct.objects.filter(
+                is_active=True, is_available=True, dosage_form=form,
+                active_ingredient__iexact=domain.active_ingredient.strip(), base_product__isnull=False,
+            )
+            .exclude(base_product_id=product.pk)
+            .values_list("base_product_id", "name")
+        )
+        strength = original["strength"]
+        # Доза по названию — без карточки на каждого кандидата (карточка считает цену с курсом)
+        ids = [base_id for base_id, name in rows[:300] if _doses(name) and _doses(name) == strength]
+        others = [base_id for base_id, name in rows[:300] if not _doses(name)]
+        return list(self._products().filter(pk__in=ids + others[:20]).order_by("price", "id")[:ANALOG_LIMIT * 4])
+
+    @staticmethod
+    def is_strict_medicine_analog(original: dict, card: dict) -> bool:
+        """Аналог лекарства — только то же вещество, та же дозировка и та же лекарственная форма."""
+        ingredient = _norm(original.get("active_ingredient"))
+        return bool(
+            ingredient and ingredient == _norm(card.get("active_ingredient"))
+            and original.get("dosage_form") and original.get("dosage_form") == card.get("dosage_form")
+            and original.get("strength") and original.get("strength") == card.get("strength")
+        )
+
+    def _similar_candidates(self, product) -> list:
+        if not product.category_id:
+            return []
+        return list(
+            self._products().filter(category_id=product.category_id, is_available=True)
+            .exclude(pk=product.pk).order_by("price", "id")[:ANALOG_LIMIT * 2]
+        )
+
+
+# --- проверки ответа кодом ---------------------------------------------------------------------
+
+_NUMBER_RE = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)?(?![\w])")
+
+
+def _norm_number(raw: str) -> str:
+    try:
+        value = Decimal(raw.replace(",", "."))
+    except InvalidOperation:
+        return raw
+    return format(value.normalize(), "f")
+
+
+def numbers_in(text: str) -> set[str]:
+    # «1 250,50» — тысячи через пробел: склеиваем перед поиском
+    text = re.sub(r"(?<=\d)[  ](?=\d{3}(?!\d))", "", text or "")
+    return {_norm_number(n) for n in _NUMBER_RE.findall(text)}
+
+
+def conditions_lines(template_text: str) -> list[str]:
+    """Строки утверждённых условий («Как всё проходит…» и дальше) — их черновик переносит дословно."""
+    lines = [line.strip() for line in (template_text or "").splitlines() if line.strip()]
+    for index, line in enumerate(lines):
+        if line.startswith(("Как всё проходит", "How it works")):
+            return lines[index:]
+    return []
+
+
+def check_draft(client_text: str, offered_ids, catalog: Catalog, allowed_text: str, template_text: str) -> list[str]:
+    """Замечания менеджеру: чужие аналоги, числа не из данных, изменённые условия доставки."""
+    warnings = []
+    for analog_id in offered_ids or []:
+        meta = catalog.analogs.get(analog_id)
+        if meta is None:
+            warnings.append(f"Предложен товар id {analog_id}, которого нет в списке аналогов от кода — уберите его.")
+        elif not (meta["cheaper"] or not meta["original_available"]):
+            warnings.append(f"Аналог id {analog_id} не дешевле заказанного, а заказанный в продаже — блок аналогов не нужен.")
+    allowed = numbers_in(allowed_text)
+    unknown = sorted(numbers_in(client_text) - allowed, key=lambda n: (len(n), n))
+    if unknown:
+        warnings.append("В тексте числа, которых нет в данных заявки и каталога: " + ", ".join(unknown[:10]) + ". Проверьте их.")
+    flat = " ".join(client_text.split())
+    missing = [line for line in conditions_lines(template_text) if " ".join(line.split()) not in flat]
+    if missing:
+        warnings.append("Условия доставки переписаны не дословно, сверьте с готовым сообщением: «" + missing[0][:120] + "»")
+    return warnings
+
+
+def finalize_text(text: str, order) -> str:
+    """Подставляет номер заявки и имя клиента — у нас, а не в Claude."""
+    text = text.replace(NUMBER_MARK, str(order.number))
+    name = " ".join((order.contact_name or "").split())
+    if name:
+        text = re.sub(r"^(Здравствуйте|Hello)!", lambda m: f"{m.group(1)}, {name}!", text, count=1)
+    return text
+
+
+# --- Claude ------------------------------------------------------------------------------------
+
+SYSTEM_PROMPT = """Ты помогаешь менеджеру сайта Mudaroba (справочник и заказ товаров из Турции: лекарства, БАДы, одежда и др.) подготовить ответ клиенту по его заявке. Ответ клиенту отправит менеджер после проверки; ты пишешь только черновик.
+
+Правила:
+1. Цены, наличие, вещество, дозировку, форму и метку «Ввоз ограничен» бери только из данных заявки и результатов функций каталога. Ничего не придумывай и не пересчитывай новые итоговые суммы. Наличие — «по данным каталога»: наличие у поставщика подтверждает менеджер.
+2. Цену не скрывай: если она есть, называй её с валютой. Нет цены — «цена по запросу».
+3. Лекарства: никогда не предлагай другое действующее вещество, «замену», «похожее действие» или советы по лечению — это медицинский совет, он запрещён. Аналог лекарства — только из списка функции find_analogs (код отобрал то же вещество, ту же дозировку и ту же форму).
+4. Блок «Предложение аналогов» добавляй, только если аналог из find_analogs дешевле заказанного (cheaper_than_ordered) или заказанного нет в продаже. Иначе аналоги не упоминай. id предложенных аналогов перечисли в offered_analog_ids.
+5. Если у товара есть import_restricted_countries и клиент в одной из этих стран (RU — Россия, KZ — Казахстан, UZ — Узбекистан) или страна неизвестна — честно напиши, что ввоз этого товара в страну ограничен законом, и не предлагай обходных путей.
+6. Если дан «утверждённый текст о доставке», черновик строй на нём: приветствие и первую строку оставь как есть (метку {номер} не трогай, имя не добавляй), блок товаров замени своим (по каждой позиции: название, количество, цена по данным каталога, наличие, при необходимости метка ввоза), строки сумм оставь как есть, а всё начиная с «Как всё проходит» / «How it works» до конца перенеси дословно. Если текста о доставке нет — об условиях и сроках доставки ничего не пиши, менеджер допишет сам.
+7. Язык черновика — язык заявки (ru — по-русски, en — по-английски). Тон вежливый и короткий, без «купить»: сайт не продаёт лекарства, он помогает их заказать.
+8. Ответь на вопрос клиента из комментария, если ответ есть в данных; если нет — напиши, что менеджер уточнит.
+9. Контактов клиента у тебя нет, и они не нужны.
+
+Порядок работы: карточки заказанных товаров уже в данных заявки. При необходимости вызывай search_catalog, get_product и find_analogs. В конце обязательно вызови submit_draft: client_message — текст клиенту; manager_notes — 2–5 коротких пунктов по-русски для менеджера: что проверено, что найдено, на что обратить внимание (например, рецептурный препарат, метка ввоза, нет цены, нет в продаже)."""
+
+
+def _tool(name, description, properties, required):
+    return {
+        "name": name,
+        "description": description,
+        "strict": True,
+        "input_schema": {"type": "object", "properties": properties, "required": required, "additionalProperties": False},
+    }
+
+
+TOOLS = [
+    _tool(
+        "search_catalog",
+        "Поиск в каталоге сайта по названию, бренду или действующему веществу. Возвращает до 8 товаров: id, "
+        "название, цена на витрине в валюте заявки, наличие, для лекарств — вещество, дозировка, форма, "
+        "упаковка и метка ограничения ввоза.",
+        {"query": {"type": "string", "description": "Название, бренд или вещество"}},
+        ["query"],
+    ),
+    _tool("get_product", "Карточка товара каталога по id.", {"product_id": {"type": "integer"}}, ["product_id"]),
+    _tool(
+        "find_analogs",
+        "Аналоги товара, отобранные кодом. Лекарство: строго то же вещество, та же дозировка и та же форма "
+        "(дженерик или другая упаковка). Не лекарство: товары той же категории в продаже. Сортировка по цене.",
+        {"product_id": {"type": "integer"}},
+        ["product_id"],
+    ),
+    _tool(
+        "submit_draft",
+        "Сдать готовый черновик. Вызвать один раз в конце.",
+        {
+            "client_message": {"type": "string", "description": "Текст клиенту на языке заявки"},
+            "manager_notes": {"type": "array", "items": {"type": "string"}, "description": "2–5 пунктов для менеджера по-русски"},
+            "offered_analog_ids": {"type": "array", "items": {"type": "integer"}},
+        },
+        ["client_message", "manager_notes", "offered_analog_ids"],
+    ),
+]
+
+
+def price_of(model: str) -> dict:
+    pricing = settings.AI_CONFIG.get("PRICING") or {}
+    price = pricing.get(model)
+    if price is None:
+        logger.warning("order_ai_draft: no price for %s — counting at the safe upper price", model)
+    return price or UNKNOWN_PRICE
+
+
+def usage_cost(usage, model: str) -> tuple[Decimal, dict]:
+    """Стоимость одного ответа: запись в кэш — 1,25 цены входа, чтение — цена кэша."""
+    price = price_of(model)
+    tokens = {
+        "input": int(getattr(usage, "input_tokens", 0) or 0),
+        "cache_write": int(getattr(usage, "cache_creation_input_tokens", 0) or 0),
+        "cache_read": int(getattr(usage, "cache_read_input_tokens", 0) or 0),
+        "output": int(getattr(usage, "output_tokens", 0) or 0),
+    }
+    cost = (
+        tokens["input"] * price["input"]
+        + tokens["cache_write"] * price["input"] * 1.25
+        + tokens["cache_read"] * price.get("cached_input", price["input"])
+        + tokens["output"] * price["output"]
+    ) / 1_000_000
+    return Decimal(str(round(cost, 6))), tokens
+
+
+def anthropic_client():
+    return anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY, max_retries=2, timeout=120.0)
+
+
+@dataclass
+class Draft:
+    client_text: str
+    manager_notes: list
+    warnings: list
+    cost_usd: Decimal
+    model: str
+    steps: int
+    tokens: dict
+
+
+def _create(client, model: str, effort: str, messages: list):
+    params = dict(
+        model=model, max_tokens=MAX_TOKENS, system=SYSTEM_PROMPT, tools=TOOLS, messages=messages,
+        thinking={"type": "adaptive"}, output_config={"effort": effort},
+        # Системный промпт, функции и растущая переписка кэшируются между шагами одного черновика
+        cache_control={"type": "ephemeral"},
+    )
+    if model in FALLBACK_MODELS:
+        return client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **params)
+    return client.messages.create(**params)
+
+
+def _run_tool(catalog: Catalog, name: str, args: dict):
+    if name == "search_catalog":
+        return {"results": catalog.search(args.get("query", ""))}
+    if name == "get_product":
+        return catalog.get(args.get("product_id")) or {"error": "товар не найден"}
+    if name == "find_analogs":
+        return catalog.find_analogs(args.get("product_id"))
+    return {"error": f"нет функции {name}"}
+
+
+def generate_draft(order, client=None) -> Draft:
+    """Черновик по заявке. Ошибки API, отказ и лимиты — DraftError с понятным текстом."""
+    conf = draft_settings()
+    if not settings.ANTHROPIC_API_KEY and client is None:
+        raise DraftError("Не задан ключ Claude (ANTHROPIC_API_KEY) — черновик сделать нельзя.")
+    model, effort = conf["MODEL"], conf["EFFORT"]
+    per_draft = Decimal(str(conf["MAX_USD_PER_DRAFT"]))
+    catalog = Catalog(currency=order.currency or "USD")
+    payload = order_payload(order, catalog)
+    template_key, template_text = delivery_template(order)
+    intro = (
+        "Данные заявки (JSON):\n" + json.dumps(payload, ensure_ascii=False, indent=1)
+        + ("\n\nУтверждённый текст о доставке:\n<<<\n" + template_text + "\n>>>" if template_text else
+           "\n\nУтверждённого текста о доставке для этого способа нет.")
+    )
+    allowed_text = intro
+    messages = [{"role": "user", "content": intro}]
+    client = client or anthropic_client()
+    spent, steps = Decimal("0"), 0
+    totals = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0}
+    used_model = model
+    while True:
+        if steps >= int(conf["MAX_STEPS"]):
+            raise DraftError(f"Claude не закончил черновик за {steps} шагов. Расход ${spent:.4f}.", spent)
+        if spent >= per_draft:
+            raise DraftError(f"Достигнут лимит на один черновик (${per_draft}). Расход ${spent:.4f}.", spent)
+        try:
+            response = _create(client, model, effort, messages)
+        except anthropic.AuthenticationError as exc:
+            raise DraftError("Ключ Claude не принят — проверьте ANTHROPIC_API_KEY.", spent) from exc
+        except (anthropic.APIStatusError, anthropic.APIConnectionError) as exc:
+            logger.warning("order_ai_draft: Claude error %s", type(exc).__name__)
+            raise DraftError("Claude сейчас недоступен. Попробуйте позже.", spent) from exc
+        steps += 1
+        used_model = getattr(response, "model", None) or model
+        cost, tokens = usage_cost(response.usage, used_model)
+        spent += cost
+        for key in totals:
+            totals[key] += tokens[key]
+        if response.stop_reason == "refusal":
+            raise DraftError("Claude отказался готовить этот ответ — напишите клиенту сами.", spent)
+        tool_uses = [block for block in response.content if block.type == "tool_use"]
+        submit = next((block for block in tool_uses if block.name == "submit_draft"), None)
+        if submit is not None:
+            args = submit.input or {}
+            text = str(args.get("client_message") or "").strip()
+            if not text:
+                raise DraftError("Claude вернул пустой черновик.", spent)
+            offered = [i for i in args.get("offered_analog_ids") or [] if isinstance(i, int)]
+            warnings = check_draft(text, offered, catalog, allowed_text, template_text)
+            if spent > per_draft:
+                warnings.append(f"Черновик стоил ${spent:.4f} — больше лимита ${per_draft} на один.")
+            notes = [str(n).strip() for n in args.get("manager_notes") or [] if str(n).strip()]
+            return Draft(text[:CLIENT_TEXT_LIMIT], notes[:6], warnings, spent, used_model, steps, totals)
+        if response.stop_reason != "tool_use" or not tool_uses:
+            if response.stop_reason == "pause_turn":
+                messages.append({"role": "assistant", "content": response.content})
+                continue
+            # Ответ текстом без submit_draft — просим сдать через функцию
+            messages.append({"role": "assistant", "content": response.content})
+            messages.append({"role": "user", "content": "Сдай черновик вызовом submit_draft."})
+            continue
+        messages.append({"role": "assistant", "content": response.content})
+        results = []
+        for block in tool_uses:
+            result = json.dumps(_run_tool(catalog, block.name, block.input or {}), ensure_ascii=False)
+            # Числа черновика сверяются со всем, что Claude видел: заявка, шаблон, ответы функций
+            allowed_text += "\n" + result
+            results.append({"type": "tool_result", "tool_use_id": block.id, "content": result})
+        messages.append({"role": "user", "content": results})
+
+
+def record_run(order, draft: Draft | None, error: str = "", spent: Decimal = Decimal("0"), requested_by: str = ""):
+    """Запись в существующем учёте AI («AI-прогоны»): стоимость, модель, токены, черновик."""
+    from apps.ai.models import AIRun
+
+    now = timezone.now()
+    report = {"order_id": order.pk, "order_number": order.number, "requested_by": requested_by}
+    if draft is not None:
+        report.update({
+            "model": draft.model, "steps": draft.steps, "tokens": draft.tokens,
+            "warnings": draft.warnings, "manager_notes": draft.manager_notes, "client_text": draft.client_text,
+        })
+    else:
+        report["error"] = error
+    return AIRun.objects.create(
+        kind=AIRun.Kind.ORDER_DRAFT,
+        status=AIRun.Status.FINISHED if draft is not None else AIRun.Status.FAILED,
+        cost_usd=draft.cost_usd if draft is not None else spent,
+        message=(f"Черновик ИИ по заявке №{order.number}" + (f": {error}" if error else ""))[:1000],
+        report=report,
+        started_at=now,
+        finished_at=now,
+    )
+
+
+# --- Telegram ----------------------------------------------------------------------------------
+
+TG_LIMIT = 4096
+
+
+def _send(chat_id, text: str, reply_to=None, buttons=None):
+    from .telegram_buttons import _call, _rows
+
+    payload = {
+        "chat_id": chat_id, "text": text, "parse_mode": "HTML", "link_preview_options": {"is_disabled": True},
+    }
+    if reply_to:
+        payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+    if buttons:
+        payload["reply_markup"] = {"inline_keyboard": _rows(buttons)}
+    return _call("sendMessage", **payload)
+
+
+def draft_messages(order, draft: Draft, client_text: str) -> list[str]:
+    """Сводка для менеджера и черновик клиенту; не влезают в одно сообщение — два сообщения."""
+    from .tasks import _tg_html_escape as h
+
+    lines = [f"<b>{h(HEADER)}</b> · заявка №{h(order.number)}", "", "<b>Только для менеджера:</b>"]
+    lines += [f"• {h(note)}" for note in draft.manager_notes] or ["• (Claude не оставил заметок)"]
+    lines += [f"⚠️ {h(warning)}" for warning in draft.warnings]
+    lines += [
+        f"<i>Модель {h(draft.model)}, шагов {draft.steps}, стоимость ${draft.cost_usd:.4f}. "
+        "Цены и наличие — по данным каталога; у поставщика их подтверждаете вы.</i>",
+        "",
+        "Нажмите на текст ниже — он скопируется. Клиенту отправляете вы, бот клиенту не пишет.",
+    ]
+    summary, body = "\n".join(lines), f"<pre>{h(client_text)}</pre>"
+    if len(summary) + len(body) + 2 <= TG_LIMIT:
+        return [f"{summary}\n\n{body}"]
+    return [summary, body]
+
+
+def deliver_draft(order_id, chat_id, reply_to=None, requested_by: str = "") -> bool:
+    """Фоновая задача кнопки: черновик в чат заявок. Заявка и её статусы не меняются."""
+    from .telegram_buttons import CHAT_LINK_LIMIT, _chat_buttons
+
+    try:
+        order = (
+            Order.objects.select_related("shipping_address")
+            .prefetch_related("items__product__brand", "items__product__category")
+            .filter(pk=order_id).first()
+        )
+        if order is None:
+            _send(chat_id, "Черновик ИИ: заявка не найдена — возможно, её удалили.", reply_to)
+            return False
+        if not is_enabled():
+            _send(chat_id, "Черновик ИИ выключен в настройках сайта.", reply_to)
+            return False
+        if day_limit_reached():
+            _send(chat_id, "Черновик ИИ: дневной лимит расходов исчерпан — попробуйте завтра.", reply_to)
+            return False
+        from .tasks import _tg_html_escape as h
+
+        try:
+            draft = generate_draft(order)
+        except DraftError as exc:
+            record_run(order, None, str(exc), exc.spent, requested_by)
+            _send(chat_id, f"⚠️ Черновик ИИ по заявке №{h(order.number)} не получился: {h(exc)}\nЗаявка не изменилась.", reply_to)
+            return False
+        except Exception:
+            logger.exception("order_ai_draft failed for order %s", order_id)
+            record_run(order, None, "внутренняя ошибка", requested_by=requested_by)
+            _send(chat_id, f"⚠️ Черновик ИИ по заявке №{h(order.number)} не получился из-за ошибки на сайте. Заявка не изменилась.", reply_to)
+            return False
+        record_run(order, draft, requested_by=requested_by)
+        client_text = finalize_text(draft.client_text, order)
+        messages = draft_messages(order, draft, client_text)
+        label = "💬 Открыть чат в {}"
+        buttons = _chat_buttons(order, client_text, label)
+        if not buttons or any(len(button["url"]) > CHAT_LINK_LIMIT for button in buttons):
+            buttons = _chat_buttons(order, client_text, label, with_text=False)
+        sent = None
+        for index, text in enumerate(messages):
+            last = index == len(messages) - 1
+            sent = _send(chat_id, text, reply_to, buttons if last else None)
+        return bool(sent)
+    finally:
+        cache.delete(lock_key(order_id))

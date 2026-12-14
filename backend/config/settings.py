@@ -1136,6 +1136,19 @@ OPENAI_API_KEY = env("OPENAI_API_KEY", default="")
 ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY", default="")
 # false — сайт не обращается к OpenAI совсем: нет запасного пути для текста, RAG-эмбеддингов и анализа картинок.
 AI_OPENAI_ENABLED = env.bool("AI_OPENAI_ENABLED", default=True)
+# «Черновик ИИ» под заявкой в Telegram (apps/orders/ai_draft.py, docs/ORDER_PROCESSING.md): Claude
+# готовит менеджеру черновик ответа клиенту по нашему каталогу. Клиенту бот не пишет. Только Claude.
+ORDER_AI_DRAFT = {
+    # Выключено, пока владелец не включит: без этого кнопки нет.
+    'ENABLED': env.bool("ORDER_AI_DRAFT_ENABLED", default=False),
+    'MODEL': env("ORDER_AI_DRAFT_MODEL", default="claude-opus-5-5"),
+    'EFFORT': env("ORDER_AI_DRAFT_EFFORT", default="medium"),
+    # Лимиты расходов в долларах: на один черновик и на сутки (сумма всех черновиков за день).
+    'MAX_USD_PER_DRAFT': env.float("ORDER_AI_DRAFT_MAX_USD_PER_DRAFT", default=0.5),
+    'MAX_USD_PER_DAY': env.float("ORDER_AI_DRAFT_MAX_USD_PER_DAY", default=5.0),
+    # Обращений к Claude за один черновик (каждое — шаг с вызовом функций каталога).
+    'MAX_STEPS': env.int("ORDER_AI_DRAFT_MAX_STEPS", default=8),
+}
 
 # CoinRemitter (crypto payments)
 COINREMITTER_API_KEY = env("COINREMITTER_API_KEY", default="")
