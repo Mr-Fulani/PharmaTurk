@@ -19,6 +19,7 @@ from .client_messages import ABROAD_MARK, build_client_message
 from .contacts import contact_links, contact_message, order_item_names
 from .models import ClientMessageTemplate, Order
 from .processing import change_processing
+from . import ai_draft
 from .tasks import _admin_url, _orders_chat_id, _tg_html_escape, _tg_length
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ MEMBER_CACHE_SECONDS = 300
 MENU_CACHE_SECONDS = 24 * 60 * 60
 ORDERS_MENU_COMMAND = {"command": "orders", "description": "Незакрытые заявки по статусам"}
 NO_ACCESS = "Нет доступа: кнопки и список — только для участников чата заявок."
+AI_DRAFT_BUTTON = "🤖 Черновик ИИ"
 
 # Ход заявки по порядку; «Не состоялась» — в стороне, с причиной
 CHAIN = [
@@ -137,6 +139,8 @@ def order_keyboard(order, menu: str = "main", item_names=None) -> dict:
         hint, key = MESSAGE_HINTS[status]
         rows.append([{"text": hint, "callback_data": f"{data}:t:{key}"}])
     rows.append([{"text": "📝 Сообщение клиенту", "callback_data": f"{data}:m"}])
+    if order.kind == Order.Kind.CART and ai_draft.is_enabled():
+        rows.append([{"text": AI_DRAFT_BUTTON, "callback_data": f"{data}:a"}])
     rows += _rows(_link_buttons(order, item_names))
     return {"inline_keyboard": rows}
 
@@ -266,6 +270,8 @@ def _press(callback: dict) -> tuple[str, bool]:
     if action == "t":
         # Готовое сообщение от отметки не зависит: его можно взять и со старого уведомления
         return _send_client_message(message, order, value)
+    if action == "a":
+        return _start_ai_draft(message, order, tg_user)
     if order.processing_status != shown:
         # Кнопки устарели: отметку уже сменили (другой администратор или админка)
         _refresh_message(message, order)
@@ -328,6 +334,30 @@ def _send_client_message(message: dict, order, key: str) -> tuple[str, bool]:
         # Длинный текст в ссылку не помещается (или Telegram её не принял): открывается просто чат
         sent = _call("sendMessage", **(payload | ({"reply_markup": {"inline_keyboard": _rows(plain)}} if plain else {})))
     return ("Текст готов — он ниже.", False) if sent else ("Не получилось отправить текст. Попробуйте ещё раз.", True)
+
+
+def _start_ai_draft(message: dict, order, tg_user: dict) -> tuple[str, bool]:
+    """Ставит «Черновик ИИ» в фоновую задачу. Второе нажатие, пока первый готовится, ничего не запускает."""
+    from .tasks import prepare_order_ai_draft_task
+
+    if not ai_draft.is_enabled():
+        return "Черновик ИИ выключен в настройках сайта.", True
+    if order.kind != Order.Kind.CART:
+        return "Черновик ИИ — только для заявок с товарами.", True
+    if ai_draft.day_limit_reached():
+        return "Дневной лимит расходов на черновики ИИ исчерпан — попробуйте завтра.", True
+    key = ai_draft.lock_key(order.pk)
+    if not cache.add(key, True, ai_draft.LOCK_SECONDS):
+        return "Черновик по этой заявке уже готовится — подождите, он придёт сюда.", True
+    try:
+        prepare_order_ai_draft_task.delay(
+            order.pk, (message.get("chat") or {}).get("id"), message.get("message_id"), _who(tg_user),
+        )
+    except Exception:
+        cache.delete(key)
+        logger.exception("order_ai_draft: task was not queued for order %s", order.pk)
+        return "Не получилось запустить черновик. Попробуйте ещё раз позже.", True
+    return "Готовлю черновик ИИ — пришлю его сюда через 1–2 минуты.", False
 
 
 def handle_callback(callback: dict) -> bool:

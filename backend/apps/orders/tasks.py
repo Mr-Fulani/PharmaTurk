@@ -743,6 +743,14 @@ def _order_item_blocks(order, drug_checks: dict, with_links: bool = True) -> tup
     return blocks, on_request
 
 
+@app.task(soft_time_limit=5 * 60, time_limit=6 * 60)
+def prepare_order_ai_draft_task(order_id: int, chat_id, reply_to=None, requested_by: str = "") -> bool:
+    """«Черновик ИИ» по кнопке под заявкой (apps/orders/ai_draft.py). Без повторов: каждый — расход."""
+    from .ai_draft import deliver_draft
+
+    return deliver_draft(order_id, chat_id, reply_to, requested_by)
+
+
 @app.task(bind=True, autoretry_for=(Exception,), retry_backoff=30, max_retries=TELEGRAM_MAX_RETRIES)
 def notify_new_order_telegram(
     self,
