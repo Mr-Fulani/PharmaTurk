@@ -58,7 +58,7 @@ class DraftError(Exception):
 
 def draft_settings() -> dict:
     return {
-        "ENABLED": False, "MODEL": "claude-opus-5-5", "EFFORT": "medium",
+        "ENABLED": False, "MODEL": "claude-sonnet-5-5", "EFFORT": "medium",
         "MAX_USD_PER_DRAFT": 0.5, "MAX_USD_PER_DAY": 5.0, "MAX_STEPS": 8,
         **(getattr(settings, "ORDER_AI_DRAFT", None) or {}),
     }

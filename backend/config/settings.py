@@ -1107,6 +1107,7 @@ AI_CONFIG = {
             "gpt-4o": {"input": 2.50, "cached_input": 1.25, "output": 10.00},
             "claude-haiku-5-5": {"input": 0.10, "cached_input": 0.01, "output": 0.50},
             "claude-opus-5-5": {"input": 4.00, "cached_input": 0.20, "output": 20.00},
+            "claude-sonnet-5-5": {"input": 2.00, "cached_input": 0.10, "output": 10.00},
             "text-embedding-3-small": {"input": 0.02, "output": 0},
         },
     ),
@@ -1141,7 +1142,8 @@ AI_OPENAI_ENABLED = env.bool("AI_OPENAI_ENABLED", default=True)
 ORDER_AI_DRAFT = {
     # Выключено, пока владелец не включит: без этого кнопки нет.
     'ENABLED': env.bool("ORDER_AI_DRAFT_ENABLED", default=False),
-    'MODEL': env("ORDER_AI_DRAFT_MODEL", default="claude-opus-5-5"),
+    # Sonnet 5.5 — выбор владельца 19.12.2026
+    'MODEL': env("ORDER_AI_DRAFT_MODEL", default="claude-sonnet-5-5"),
     'EFFORT': env("ORDER_AI_DRAFT_EFFORT", default="medium"),
     # Лимиты расходов в долларах: на один черновик и на сутки (сумма всех черновиков за день).
     'MAX_USD_PER_DRAFT': env.float("ORDER_AI_DRAFT_MAX_USD_PER_DRAFT", default=0.5),

@@ -30,7 +30,7 @@ def _settings(settings):
     settings.TELEGRAM_ORDERS_CHAT_ID = CHAT
     settings.ANTHROPIC_API_KEY = ""
     settings.ORDER_AI_DRAFT = {
-        "ENABLED": True, "MODEL": "claude-opus-5-5", "EFFORT": "medium",
+        "ENABLED": True, "MODEL": "claude-sonnet-5-5", "EFFORT": "medium",
         "MAX_USD_PER_DRAFT": 0.5, "MAX_USD_PER_DAY": 5.0, "MAX_STEPS": 8,
     }
     cache.clear()
@@ -94,7 +94,7 @@ def _usage(input_tokens=1000, output_tokens=200):
 def _tool_call(name, args, id_="t1", usage=None):
     return SimpleNamespace(
         content=[SimpleNamespace(type="tool_use", name=name, input=args, id=id_)],
-        stop_reason="tool_use", usage=usage or _usage(), model="claude-opus-5-5",
+        stop_reason="tool_use", usage=usage or _usage(), model="claude-sonnet-5-5",
     )
 
 
@@ -218,9 +218,9 @@ def test_personal_data_never_reaches_claude():
 
 
 def test_per_draft_limit_stops_the_loop(settings):
-    settings.ORDER_AI_DRAFT = dict(settings.ORDER_AI_DRAFT, MAX_USD_PER_DRAFT=0.05)
+    settings.ORDER_AI_DRAFT = dict(settings.ORDER_AI_DRAFT, MAX_USD_PER_DRAFT=0.02)
     order = _order([_medicine("CIPRALEX 10 mg tablet").base_product])
-    heavy = _usage(input_tokens=10_000, output_tokens=1_000)  # $0.06 у Opus 5.5
+    heavy = _usage(input_tokens=10_000, output_tokens=1_000)  # $0.03 у Sonnet 5.5
     claude = FakeClaude(*[_tool_call("search_catalog", {"query": "x"}, usage=heavy) for _ in range(3)])
 
     with pytest.raises(DraftError) as exc:
@@ -228,7 +228,7 @@ def test_per_draft_limit_stops_the_loop(settings):
 
     assert "лимит на один черновик" in str(exc.value)
     assert len(claude.requests) == 1
-    assert exc.value.spent == Decimal("0.06")
+    assert exc.value.spent == Decimal("0.03")
 
 
 def test_day_limit_blocks_new_drafts(settings):
@@ -247,8 +247,8 @@ def test_successful_draft_is_recorded_and_sent(telegram):
         assert ai_draft.deliver_draft(order.pk, CHAT, 5, "Анвар")
 
     run = AIRun.objects.get(kind=AIRun.Kind.ORDER_DRAFT)
-    assert run.status == AIRun.Status.FINISHED and run.cost_usd == Decimal("0.008")
-    assert run.report["order_number"] == order.number and run.report["model"] == "claude-opus-5-5"
+    assert run.status == AIRun.Status.FINISHED and run.cost_usd == Decimal("0.004")
+    assert run.report["order_number"] == order.number and run.report["model"] == "claude-sonnet-5-5"
     (text,) = [payload["text"] for method, payload in telegram if method == "sendMessage"]
     assert text.startswith("<b>✉️ Черновик ИИ — проверьте перед отправкой</b>")
     assert "Цена из каталога" in text and "<pre>Здравствуйте, Иван Петров! Цена 300 TRY.</pre>" in text
