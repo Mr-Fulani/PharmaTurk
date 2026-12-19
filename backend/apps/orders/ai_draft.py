@@ -314,15 +314,22 @@ class Catalog:
         if product.product_type == "medicines":
             candidates = self._medicine_candidates(product, original)
             rule = "то же действующее вещество, та же дозировка и та же лекарственная форма"
+        elif product.product_type == "supplements":
+            candidates = self._supplement_candidates(product)
+            rule = "БАДы с тем же активным ингредиентом в продаже"
         else:
-            candidates = self._similar_candidates(product)
+            # Не лекарства: похожие из той же категории — только если заказанного нет в продаже
+            available = original["availability"] == "в продаже"
+            candidates = [] if available else self._similar_candidates(product)
             rule = "товары той же категории в продаже"
-        cards = []
+        cards, names = [], {_norm(original["name"])}
         for candidate in candidates:
             card = self.card(candidate)
             if product.product_type == "medicines" and not self.is_strict_medicine_analog(original, card):
                 continue
-            if card["availability"] == "в продаже":
+            # Варианты одной карточки с тем же названием — один раз
+            if card["availability"] == "в продаже" and _norm(card["name"]) not in names:
+                names.add(_norm(card["name"]))
                 cards.append(card)
         cards.sort(key=lambda c: (Decimal(c["price"]) if c["price"] else Decimal("Infinity"), c["id"]))
         cards = cards[:ANALOG_LIMIT]
@@ -370,6 +377,24 @@ class Catalog:
             and original.get("dosage_form") and original.get("dosage_form") == card.get("dosage_form")
             and original.get("strength") and original.get("strength") == card.get("strength")
         )
+
+    def _supplement_candidates(self, product) -> list:
+        """БАД: тот же активный ингредиент; без ингредиента у заказанного — аналогов нет."""
+        from apps.catalog.models import SupplementProduct
+
+        domain = self._domain(product)
+        ingredient = (getattr(domain, "active_ingredient", "") or "").strip()
+        if not ingredient:
+            return []
+        ids = list(
+            SupplementProduct.objects.filter(
+                is_active=True, is_available=True, active_ingredient__iexact=ingredient, base_product__isnull=False,
+            )
+            .exclude(base_product_id=product.pk)
+            .order_by("price", "id")
+            .values_list("base_product_id", flat=True)[:ANALOG_LIMIT * 4]
+        )
+        return list(self._products().filter(pk__in=ids))
 
     def _similar_candidates(self, product) -> list:
         if not product.category_id:
@@ -490,15 +515,30 @@ def analogs_text(groups: list[dict], locale: str) -> str:
     def price(card):
         return f"{card['price']} {card['currency']}" if card.get("price") else ("price on request" if locale == "en" else "цена по запросу")
 
+    names = {}
+    if locale == "en":
+        # Английские названия, как в «Написать» и готовых сообщениях (order_item_names)
+        from types import SimpleNamespace
+
+        from .contacts import order_item_names
+
+        cards = [group["for_product"] for group in groups] + [card for group in groups for card in group["analogs"]]
+        rows = [SimpleNamespace(product_id=card["id"], product_name=card["name"]) for card in cards]
+        names = {row.product_id: name for row, name in zip(rows, order_item_names(rows, "en"))}
+
+    def name(card):
+        return names.get(card["id"]) or card["name"]
+
     medicine = all(group["for_product"].get("type") == "medicines" for group in groups)
     lines = [words["intro_med" if medicine else "intro"]]
     for group in groups:
         original = group["for_product"]
         own = f" ({price(original)}, {words['available'] if original['availability'] == 'в продаже' else words['absent']})"
-        lines += ["", words["for"].format(name=original["name"], price=own)]
+        lines += ["", words["for"].format(name=name(original), price=own)]
         for card in group["analogs"]:
-            package = f", {card['package']}" if card.get("package") else ""
-            lines.append(f"• {card['name']}{package} — {price(card)}")
+            package = card.get("package") or ""
+            package = f", {package}" if package and package not in name(card) else ""
+            lines.append(f"• {name(card)}{package} — {price(card)}")
     lines += ["", words["outro"]]
     return "\n".join(lines)
 
@@ -663,6 +703,12 @@ def generate_draft(order, client=None) -> Draft:
             text = str(args.get("client_message") or "").strip()
             if not text:
                 raise DraftError("Claude вернул пустой черновик.", spent)
+            first_line = next((line.strip() for line in template_text.splitlines() if line.strip()), "")
+            if first_line and first_line not in text:
+                # Приветствие шаблона («Здравствуйте! Это Mudaroba, по вашей заявке №…») модель иногда опускает
+                # «Здравствуйте!» отдельной строкой заменяется полной строкой шаблона, а не дублируется
+                text = re.sub(r"^(Здравствуйте|Hello)\s*!\s*", "", text)
+                text = f"{first_line}\n\n{text}"
             warnings = check_draft(text, allowed_text, template_text)
             if spent > per_draft:
                 warnings.append(f"Черновик стоил ${spent:.4f} — больше лимита ${per_draft} на один.")

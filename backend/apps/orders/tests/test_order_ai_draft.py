@@ -262,7 +262,7 @@ def test_successful_draft_is_recorded_and_sent(telegram):
     assert run.report["order_number"] == order.number and run.report["model"] == "claude-sonnet-5-5"
     (text,) = [payload["text"] for method, payload in telegram if method == "sendMessage"]
     assert text.startswith("<b>✉️ Черновик ИИ — проверьте перед отправкой</b>")
-    assert "Цена из каталога" in text and "<pre>Здравствуйте, Иван Петров! Цена 300 TRY.\n\nПодпишитесь на наш Telegram-канал, чтобы не потерять нас: https://t.me/mudaroba_store</pre>" in text
+    assert "Цена из каталога" in text and f"<pre>Здравствуйте, Иван Петров! Это Mudaroba, по вашей заявке №{order.number}.\n\nЦена 300 TRY.\n\nПодпишитесь на наш Telegram-канал, чтобы не потерять нас: https://t.me/mudaroba_store</pre>" in text
     order.refresh_from_db()
     assert (order.status, order.processing_status) == status_before
     assert cache.get(ai_draft.lock_key(order.pk)) is None
@@ -360,3 +360,34 @@ def test_main_draft_ends_with_telegram_channel_link(telegram):
 
     settings_ = ai_draft.draft_settings()
     assert settings_["CHANNEL_URL"] == "https://t.me/mudaroba_store"
+
+
+def test_dropped_template_greeting_is_restored_once():
+    ClientMessageTemplate.objects.update_or_create(
+        key="air", defaults={"text_ru": "Здравствуйте, {имя}! Это Mudaroba, по вашей заявке №{номер}.\n\nКак всё проходит:\n1. Шаг."},
+    )
+    order = _order([_medicine("CIPRALEX 10 mg tablet").base_product])
+    claude = FakeClaude(_submit("Здравствуйте!\n\nВаш заказ: CIPRALEX.\n\nКак всё проходит:\n1. Шаг."))
+
+    text = generate_draft(order, client=claude).client_text
+
+    assert text.startswith("Здравствуйте! Это Mudaroba, по вашей заявке №{номер}.\n\nВаш заказ")
+    assert text.count("Здравствуйте") == 1
+
+
+def test_supplement_analogs_need_same_ingredient_and_other_goods_only_when_out_of_stock():
+    from apps.catalog.models import SupplementProduct
+
+    def supplement(name, ingredient, price):
+        item = SupplementProduct.objects.create(
+            name=name, slug=f"sup-{next(_seq)}", active_ingredient=ingredient, price=Decimal(price), currency="TRY",
+        )
+        item.refresh_from_db()
+        return item
+
+    ordered = supplement("NIGEFIX spray", "Nigella sativa", "100.00")
+    same = supplement("NIGELLA oil", "Nigella sativa", "80.00")
+    supplement("Baby formula", "", "5.00")
+
+    result = Catalog(currency="TRY").find_analogs(ordered.base_product_id)
+    assert [card["id"] for card in result["analogs"]] == [same.base_product_id]
