@@ -135,6 +135,25 @@ def test_medicine_analogs_only_same_ingredient_dose_and_form():
     assert all(card["active_ingredient"] == "Escitalopram" for card in result["analogs"])
 
 
+def test_draft_takes_analogs_from_product_page_logic_but_only_strict_ones():
+    """Кандидаты — те же, что на странице лекарства (вещество, АТХ, SGK); в черновик — только строгие."""
+    original = _medicine("CIPRALEX 10 mg tablet", price="300.00")
+    MedicineProduct.objects.filter(pk=original.pk).update(atc_code="N06AB10", sgk_equivalent_code="E123")
+    same_group = _medicine("ESCITOLAM 10 mg tablet", ingredient="Escitalopram oxalate", price="150.00")
+    MedicineProduct.objects.filter(pk=same_group.pk).update(sgk_equivalent_code="E123")  # на странице есть, вещество записано иначе
+    other_substance = _medicine("CITALOPRAM 10 mg tablet", ingredient="Citalopram", price="80.00")
+    MedicineProduct.objects.filter(pk=other_substance.pk).update(atc_code="N06AB10")  # тот же АТХ — на странице есть
+    strict = _medicine("ESCITOLAM 10 mg 28 tablet", price="200.00")
+    _medicine("NOT RELATED 10 mg tablet", ingredient="Paracetamol", price="10.00")  # не аналог и на странице
+
+    from apps.catalog.medicine_reference import analog_candidates
+
+    page_ids = set(analog_candidates(MedicineProduct.objects.get(pk=original.pk))[0].values_list("pk", flat=True))
+    assert page_ids == {same_group.pk, other_substance.pk, strict.pk}
+    result = Catalog(currency="TRY").find_analogs(original.base_product_id)
+    assert [card["id"] for card in result["analogs"]] == [strict.base_product_id]
+
+
 def test_no_medicine_analogs_without_known_dose():
     original = _medicine("CIPRALEX film tablet", price="300.00")
     _medicine("ESCITOLAM tablet", price="200.00")

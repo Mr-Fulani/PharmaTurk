@@ -308,29 +308,29 @@ class Catalog:
         return {"for_product": original, "rule": rule, "analogs": cards}
 
     def _medicine_candidates(self, product, original) -> list:
-        """Кандидаты из базы: то же вещество и та же форма, в продаже; дозу сверяет is_strict_medicine_analog.
+        """Кандидаты — аналоги со страницы лекарства (medicine_reference.analog_candidates), в продаже.
 
-        Без вещества, формы или дозы у исходного аналогов нет: лучше ничего, чем не то.
+        Страница показывает шире (код АТХ, группа SGK, ссылки источника); в черновик идут только
+        те, что прошли is_strict_medicine_analog. Без вещества, формы или дозы у заказанного
+        аналогов нет: лучше ничего, чем не то.
         """
-        from apps.catalog.models import MedicineProduct
+        from apps.catalog.medicine_reference import analog_candidates
 
         domain = self._domain(product)
-        form = domain.dosage_form if domain is not None else ""
-        if not (_norm(original.get("active_ingredient")) and original.get("strength") and form):
+        if domain is None or not (
+            _norm(original.get("active_ingredient")) and original.get("strength") and original.get("dosage_form")
+        ):
             return []
-        rows = (
-            MedicineProduct.objects.filter(
-                is_active=True, is_available=True, dosage_form=form,
-                active_ingredient__iexact=domain.active_ingredient.strip(), base_product__isnull=False,
-            )
+        candidates, _refs = analog_candidates(domain)
+        if candidates is None:
+            return []
+        ids = list(
+            candidates.filter(is_available=True, base_product__isnull=False)
             .exclude(base_product_id=product.pk)
-            .values_list("base_product_id", "name")
+            .order_by("price", "id")
+            .values_list("base_product_id", flat=True)[:50]
         )
-        strength = original["strength"]
-        # Доза по названию — без карточки на каждого кандидата (карточка считает цену с курсом)
-        ids = [base_id for base_id, name in rows[:300] if _doses(name) and _doses(name) == strength]
-        others = [base_id for base_id, name in rows[:300] if not _doses(name)]
-        return list(self._products().filter(pk__in=ids + others[:20]).order_by("price", "id")[:ANALOG_LIMIT * 4])
+        return list(self._products().filter(pk__in=ids))
 
     @staticmethod
     def is_strict_medicine_analog(original: dict, card: dict) -> bool:
