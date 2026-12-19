@@ -36,6 +36,7 @@ from .models import ClientMessageTemplate, Order
 logger = logging.getLogger(__name__)
 
 HEADER = "✉️ Черновик ИИ — проверьте перед отправкой"
+ANALOGS_HEADER = "✉️ Черновик ИИ: аналоги (второе сообщение, по желанию) — проверьте перед отправкой"
 LOCK_SECONDS = 10 * 60
 SEARCH_LIMIT = 8
 ANALOG_LIMIT = 5
@@ -142,12 +143,36 @@ def delivery_template(order) -> tuple[str, str]:
     return (key, text) if text else ("", "")
 
 
+SOURCE_AVAILABILITY = {
+    "in_stock": "в наличии", "limited": "ограниченный остаток", "out_of_stock": "нет в наличии",
+    "discontinued": "снят с продажи", "unknown": "неизвестно", "source_unreachable": "источник не ответил",
+    "unsupported": "проверка не поддерживается",
+}
+
+
+def _source_check(item) -> dict | None:
+    """Наличие у источника, проверенное сайтом при оформлении заявки (позиция заявки). Цену источника —
+    закупочную — в Claude не отдаём: её клиенту называть нельзя."""
+    if not item.source_checked_at and not item.source_availability_status:
+        return None
+    return {
+        "availability": SOURCE_AVAILABILITY.get(item.source_availability_status, item.source_availability_status or "неизвестно"),
+        "checked_at": timezone.localtime(item.source_checked_at).strftime("%d.%m.%Y") if item.source_checked_at else None,
+        "supplier_confirmation_required": item.supplier_confirmation_required,
+    }
+
+
 def _money(value) -> str | None:
     return None if value in (None, "") else str(value)
 
 
-def order_payload(order, catalog) -> dict:
-    """Всё, что о заявке уходит в Claude. Контактов клиента здесь нет — это проверяет тест."""
+def order_payload(order, catalog, analog_groups=None) -> dict:
+    """Всё, что о заявке уходит в Claude. Контактов клиента здесь нет — это проверяет тест.
+
+    analog_groups — аналоги, найденные кодом (find_order_analogs): Claude видит только их число,
+    сам список уходит вторым черновиком.
+    """
+    found = {group["for_product"]["id"]: len(group["analogs"]) for group in analog_groups or []}
     items = []
     for item in order.items.all():
         row = {
@@ -157,7 +182,10 @@ def order_payload(order, catalog) -> dict:
             "price_in_order": _money(item.price) if item.price else None,
             "line_total": _money(item.total) if item.price else None,
         }
+        row["source_check_at_order"] = _source_check(item)
         row["catalog"] = catalog.card(item.product) if item.product_id and item.product else None
+        if row["catalog"]:
+            row["analogs_found"] = found.get(item.product_id, 0)
         items.append(row)
     method = (order.shipping_method or "").lower()
     return {
@@ -379,15 +407,9 @@ def conditions_lines(template_text: str) -> list[str]:
     return []
 
 
-def check_draft(client_text: str, offered_ids, catalog: Catalog, allowed_text: str, template_text: str) -> list[str]:
-    """Замечания менеджеру: чужие аналоги, числа не из данных, изменённые условия доставки."""
+def check_draft(client_text: str, allowed_text: str, template_text: str) -> list[str]:
+    """Замечания менеджеру: числа не из данных, изменённые условия доставки."""
     warnings = []
-    for analog_id in offered_ids or []:
-        meta = catalog.analogs.get(analog_id)
-        if meta is None:
-            warnings.append(f"Предложен товар id {analog_id}, которого нет в списке аналогов от кода — уберите его.")
-        elif not (meta["cheaper"] or not meta["original_available"]):
-            warnings.append(f"Аналог id {analog_id} не дешевле заказанного, а заказанный в продаже — блок аналогов не нужен.")
     allowed = numbers_in(allowed_text)
     unknown = sorted(numbers_in(client_text) - allowed, key=lambda n: (len(n), n))
     if unknown:
@@ -408,22 +430,79 @@ def finalize_text(text: str, order) -> str:
     return text
 
 
+def find_order_analogs(order, catalog: Catalog) -> list[dict]:
+    """Аналоги к каждой позиции заявки — отбор кодом (Catalog.find_analogs); позиции без аналогов пропускаются."""
+    groups, seen = [], set()
+    for item in order.items.all():
+        if not item.product_id or item.product_id in seen:
+            continue
+        seen.add(item.product_id)
+        group = catalog.find_analogs(item.product_id)
+        if group.get("analogs"):
+            groups.append(group)
+    return groups
+
+
+ANALOG_WORDS = {
+    "ru": {
+        "intro_med": "Здравствуйте! По вашей заявке №{номер} в нашем каталоге есть аналоги — с тем же действующим "
+                     "веществом, той же дозировкой и той же формой выпуска:",
+        "intro": "Здравствуйте! По вашей заявке №{номер} в нашем каталоге есть похожие товары:",
+        "for": "Вместо «{name}»{price}:",
+        "available": "в продаже", "absent": "нет в продаже",
+        "outro": "Цены и наличие — по данным каталога, наличие у поставщика подтвердим. "
+                 "Если какой-то из вариантов интересен — напишите, и я пересчитаю заявку.",
+    },
+    "en": {
+        "intro_med": "Hello! For your request No. {номер} our catalogue has equivalents — the same active "
+                     "ingredient, the same strength and the same form:",
+        "intro": "Hello! For your request No. {номер} our catalogue has similar items:",
+        "for": "Instead of “{name}”{price}:",
+        "available": "available", "absent": "not available",
+        "outro": "Prices and availability are as per our catalogue; we will confirm availability with the supplier. "
+                 "If any option interests you, let me know and I will update your request.",
+    },
+}
+
+
+def analogs_text(groups: list[dict], locale: str) -> str:
+    """Второй черновик — список аналогов. Собирает код из данных каталога, Claude его не пишет."""
+    if not groups:
+        return ""
+    words = ANALOG_WORDS["en" if locale == "en" else "ru"]
+
+    def price(card):
+        return f"{card['price']} {card['currency']}" if card.get("price") else ("price on request" if locale == "en" else "цена по запросу")
+
+    medicine = all(group["for_product"].get("type") == "medicines" for group in groups)
+    lines = [words["intro_med" if medicine else "intro"]]
+    for group in groups:
+        original = group["for_product"]
+        own = f" ({price(original)}, {words['available'] if original['availability'] == 'в продаже' else words['absent']})"
+        lines += ["", words["for"].format(name=original["name"], price=own)]
+        for card in group["analogs"]:
+            package = f", {card['package']}" if card.get("package") else ""
+            lines.append(f"• {card['name']}{package} — {price(card)}")
+    lines += ["", words["outro"]]
+    return "\n".join(lines)
+
+
 # --- Claude ------------------------------------------------------------------------------------
 
 SYSTEM_PROMPT = """Ты помогаешь менеджеру сайта Mudaroba (справочник и заказ товаров из Турции: лекарства, БАДы, одежда и др.) подготовить ответ клиенту по его заявке. Ответ клиенту отправит менеджер после проверки; ты пишешь только черновик.
 
 Правила:
-1. Цены, наличие, вещество, дозировку, форму и метку «Ввоз ограничен» бери только из данных заявки и результатов функций каталога. Ничего не придумывай и не пересчитывай новые итоговые суммы. Наличие — «по данным каталога»: наличие у поставщика подтверждает менеджер.
+1. Цены, наличие, вещество, дозировку, форму и метку «Ввоз ограничен» бери только из данных заявки и результатов функций каталога. Ничего не придумывай и не пересчитывай новые итоговые суммы. Наличие: если у позиции есть source_check_at_order — это проверка у источника, которую сайт сделал при оформлении заявки, она главнее отметки каталога; иначе — «по данным каталога». Окончательно наличие у поставщика подтверждает менеджер.
 2. Цену не скрывай: если она есть, называй её с валютой. Нет цены — «цена по запросу».
-3. Лекарства: никогда не предлагай другое действующее вещество, «замену», «похожее действие» или советы по лечению — это медицинский совет, он запрещён. Аналог лекарства — только из списка функции find_analogs (код отобрал то же вещество, ту же дозировку и ту же форму).
-4. Блок «Предложение аналогов» добавляй, только если аналог из find_analogs дешевле заказанного (cheaper_than_ordered) или заказанного нет в продаже. Иначе аналоги не упоминай. id предложенных аналогов перечисли в offered_analog_ids.
+3. Лекарства: никогда не предлагай другое действующее вещество, «замену», «похожее действие» или советы по лечению — это медицинский совет, он запрещён.
+4. Аналоги в черновик не вписывай — ни названий, ни цен: их список (код отобрал то же вещество, ту же дозировку и ту же форму) менеджер получит отдельным вторым черновиком. Если заказанного товара нет в продаже по данным каталога и у позиции analogs_found больше нуля — одной фразой предложи прислать варианты аналогов. Иначе аналоги не упоминай.
 5. Если у товара есть import_restricted_countries и клиент в одной из этих стран (RU — Россия, KZ — Казахстан, UZ — Узбекистан) или страна неизвестна — честно напиши, что ввоз этого товара в страну ограничен законом, и не предлагай обходных путей.
 6. Если дан «утверждённый текст о доставке», черновик строй на нём: приветствие и первую строку оставь как есть (метку {номер} не трогай, имя не добавляй), блок товаров замени своим (по каждой позиции: название, количество, цена по данным каталога, наличие, при необходимости метка ввоза), строки сумм оставь как есть, а всё начиная с «Как всё проходит» / «How it works» до конца перенеси дословно. Если текста о доставке нет — об условиях и сроках доставки ничего не пиши, менеджер допишет сам.
 7. Язык черновика — язык заявки (ru — по-русски, en — по-английски). Тон вежливый и короткий, без «купить»: сайт не продаёт лекарства, он помогает их заказать.
 8. Ответь на вопрос клиента из комментария, если ответ есть в данных; если нет — напиши, что менеджер уточнит.
 9. Контактов клиента у тебя нет, и они не нужны.
 
-Порядок работы: карточки заказанных товаров уже в данных заявки. При необходимости вызывай search_catalog, get_product и find_analogs. В конце обязательно вызови submit_draft: client_message — текст клиенту; manager_notes — 2–5 коротких пунктов по-русски для менеджера: что проверено, что найдено, на что обратить внимание (например, рецептурный препарат, метка ввоза, нет цены, нет в продаже)."""
+Порядок работы: карточки заказанных товаров уже в данных заявки. При необходимости вызывай search_catalog и get_product (например, если клиент спрашивает о другом товаре). В конце обязательно вызови submit_draft: client_message — текст клиенту; manager_notes — 2–5 коротких пунктов по-русски для менеджера: что проверено, что найдено, на что обратить внимание (например, рецептурный препарат, метка ввоза, нет цены, нет в продаже)."""
 
 
 def _tool(name, description, properties, required):
@@ -446,21 +525,13 @@ TOOLS = [
     ),
     _tool("get_product", "Карточка товара каталога по id.", {"product_id": {"type": "integer"}}, ["product_id"]),
     _tool(
-        "find_analogs",
-        "Аналоги товара, отобранные кодом. Лекарство: строго то же вещество, та же дозировка и та же форма "
-        "(дженерик или другая упаковка). Не лекарство: товары той же категории в продаже. Сортировка по цене.",
-        {"product_id": {"type": "integer"}},
-        ["product_id"],
-    ),
-    _tool(
         "submit_draft",
         "Сдать готовый черновик. Вызвать один раз в конце.",
         {
             "client_message": {"type": "string", "description": "Текст клиенту на языке заявки"},
             "manager_notes": {"type": "array", "items": {"type": "string"}, "description": "2–5 пунктов для менеджера по-русски"},
-            "offered_analog_ids": {"type": "array", "items": {"type": "integer"}},
         },
-        ["client_message", "manager_notes", "offered_analog_ids"],
+        ["client_message", "manager_notes"],
     ),
 ]
 
@@ -504,6 +575,7 @@ class Draft:
     model: str
     steps: int
     tokens: dict
+    analogs_text: str = ""
 
 
 def _create(client, model: str, effort: str, messages: list):
@@ -523,8 +595,6 @@ def _run_tool(catalog: Catalog, name: str, args: dict):
         return {"results": catalog.search(args.get("query", ""))}
     if name == "get_product":
         return catalog.get(args.get("product_id")) or {"error": "товар не найден"}
-    if name == "find_analogs":
-        return catalog.find_analogs(args.get("product_id"))
     return {"error": f"нет функции {name}"}
 
 
@@ -536,7 +606,8 @@ def generate_draft(order, client=None) -> Draft:
     model, effort = conf["MODEL"], conf["EFFORT"]
     per_draft = Decimal(str(conf["MAX_USD_PER_DRAFT"]))
     catalog = Catalog(currency=order.currency or "USD")
-    payload = order_payload(order, catalog)
+    analog_groups = find_order_analogs(order, catalog)
+    payload = order_payload(order, catalog, analog_groups)
     template_key, template_text = delivery_template(order)
     intro = (
         "Данные заявки (JSON):\n" + json.dumps(payload, ensure_ascii=False, indent=1)
@@ -576,12 +647,14 @@ def generate_draft(order, client=None) -> Draft:
             text = str(args.get("client_message") or "").strip()
             if not text:
                 raise DraftError("Claude вернул пустой черновик.", spent)
-            offered = [i for i in args.get("offered_analog_ids") or [] if isinstance(i, int)]
-            warnings = check_draft(text, offered, catalog, allowed_text, template_text)
+            warnings = check_draft(text, allowed_text, template_text)
             if spent > per_draft:
                 warnings.append(f"Черновик стоил ${spent:.4f} — больше лимита ${per_draft} на один.")
             notes = [str(n).strip() for n in args.get("manager_notes") or [] if str(n).strip()]
-            return Draft(text[:CLIENT_TEXT_LIMIT], notes[:6], warnings, spent, used_model, steps, totals)
+            return Draft(
+                text[:CLIENT_TEXT_LIMIT], notes[:6], warnings, spent, used_model, steps, totals,
+                analogs_text(analog_groups, payload["language"]),
+            )
         if response.stop_reason != "tool_use" or not tool_uses:
             if response.stop_reason == "pause_turn":
                 messages.append({"role": "assistant", "content": response.content})
@@ -610,6 +683,7 @@ def record_run(order, draft: Draft | None, error: str = "", spent: Decimal = Dec
         report.update({
             "model": draft.model, "steps": draft.steps, "tokens": draft.tokens,
             "warnings": draft.warnings, "manager_notes": draft.manager_notes, "client_text": draft.client_text,
+            "analogs_text": draft.analogs_text,
         })
     else:
         report["error"] = error
@@ -694,16 +768,30 @@ def deliver_draft(order_id, chat_id, reply_to=None, requested_by: str = "") -> b
             _send(chat_id, f"⚠️ Черновик ИИ по заявке №{h(order.number)} не получился из-за ошибки на сайте. Заявка не изменилась.", reply_to)
             return False
         record_run(order, draft, requested_by=requested_by)
+
+        def chat_buttons(text):
+            label = "💬 Открыть чат в {}"
+            buttons = _chat_buttons(order, text, label)
+            if not buttons or any(len(button["url"]) > CHAT_LINK_LIMIT for button in buttons):
+                buttons = _chat_buttons(order, text, label, with_text=False)
+            return buttons
+
         client_text = finalize_text(draft.client_text, order)
         messages = draft_messages(order, draft, client_text)
-        label = "💬 Открыть чат в {}"
-        buttons = _chat_buttons(order, client_text, label)
-        if not buttons or any(len(button["url"]) > CHAT_LINK_LIMIT for button in buttons):
-            buttons = _chat_buttons(order, client_text, label, with_text=False)
         sent = None
         for index, text in enumerate(messages):
             last = index == len(messages) - 1
-            sent = _send(chat_id, text, reply_to, buttons if last else None)
+            sent = _send(chat_id, text, reply_to, chat_buttons(client_text) if last else None)
+        if draft.analogs_text:
+            # Аналоги — отдельным черновиком: менеджер отправит его, только если клиенту это нужно
+            analogs = finalize_text(draft.analogs_text, order)
+            _send(
+                chat_id,
+                f"<b>{h(ANALOGS_HEADER)}</b> · заявка №{h(order.number)}\n"
+                "Список собран кодом: для лекарств — то же вещество, та же дозировка и та же форма, в продаже.\n\n"
+                f"<pre>{h(analogs)[:TG_LIMIT - 400]}</pre>",
+                reply_to, chat_buttons(analogs),
+            )
         return bool(sent)
     finally:
         cache.delete(lock_key(order_id))

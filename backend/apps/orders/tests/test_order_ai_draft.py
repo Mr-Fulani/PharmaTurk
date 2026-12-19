@@ -98,8 +98,8 @@ def _tool_call(name, args, id_="t1", usage=None):
     )
 
 
-def _submit(text="Здравствуйте! Это Mudaroba, по вашей заявке №{номер}.", ids=(), notes=("Проверено",)):
-    return _tool_call("submit_draft", {"client_message": text, "manager_notes": list(notes), "offered_analog_ids": list(ids)})
+def _submit(text="Здравствуйте! Это Mudaroba, по вашей заявке №{номер}.", notes=("Проверено",)):
+    return _tool_call("submit_draft", {"client_message": text, "manager_notes": list(notes)})
 
 
 class FakeClaude:
@@ -170,20 +170,31 @@ def test_strict_analog_rule_rejects_any_difference():
     assert not Catalog.is_strict_medicine_analog(dict(base, strength=None), dict(base, strength=None))
 
 
-def test_offered_analog_outside_code_list_is_flagged():
-    original = _medicine("CIPRALEX 10 mg tablet", price="300.00")
-    cheaper = _medicine("ESCITOLAM 10 mg tablet", price="200.00")
-    catalog = Catalog(currency="TRY")
-    catalog.find_analogs(original.base_product_id)
+def test_analogs_go_to_a_separate_second_draft_not_to_claude(telegram):
+    """Claude видит только число аналогов; список — вторым сообщением, его собирает код."""
+    original = _medicine("CIPRALEX 10 mg tablet", price="300.00", available=False)
+    _medicine("ESCITOLAM 10 mg tablet", price="200.00")
+    _medicine("ESCITOLAM 20 mg tablet", price="150.00")  # другая доза — не попадает
+    order = _order([original.base_product])
+    claude = FakeClaude(_submit("Здравствуйте! CIPRALEX нет в продаже, можем прислать аналоги."))
 
-    assert check_draft("Аналог за 200 TRY", [cheaper.base_product_id], catalog, "200", "") == []
-    warnings = check_draft("Аналог за 200 TRY", [999999], catalog, "200", "")
-    assert "нет в списке аналогов" in warnings[0]
+    with patch("apps.orders.ai_draft.anthropic_client", return_value=claude), patch.object(ai_draft.settings, "ANTHROPIC_API_KEY", "k"):
+        assert ai_draft.deliver_draft(order.pk, CHAT, 5)
+
+    sent = json.dumps(claude.requests, ensure_ascii=False)
+    assert "ESCITOLAM" not in sent
+    assert '"analogs_found": 1' in claude.requests[0]["messages"][0]["content"]
+    main, analogs = [payload["text"] for method, payload in telegram if method == "sendMessage"]
+    assert "ESCITOLAM" not in main
+    assert analogs.startswith("<b>✉️ Черновик ИИ: аналоги")
+    assert "• ESCITOLAM 10 mg tablet — 200.00 TRY" in analogs and "20 mg" not in analogs
+    assert f"заявке №{order.number}" in analogs and "Здравствуйте, Иван Петров!" in analogs
+    assert AIRun.objects.get().report["analogs_text"].startswith("Здравствуйте! По вашей заявке №{номер}")
 
 
 def test_invented_numbers_and_changed_conditions_are_flagged():
     template = "Здравствуйте!\n\nКак всё проходит:\n1. Мы выкупаем товар.\n\nСроки: от 3 до 14 дней."
-    warnings = check_draft("Цена 1 250 TRY. Сроки: 2 дня.", [], Catalog(currency="TRY"), template + " 1250", template)
+    warnings = check_draft("Цена 1 250 TRY. Сроки: 2 дня.", template + " 1250", template)
     assert any("числа" in w and "2" in w for w in warnings)
     assert any("Условия доставки" in w for w in warnings)
 
@@ -317,3 +328,20 @@ def test_press_over_day_limit_does_not_queue(telegram):
         _press(_order())
     delay.assert_not_called()
     assert "лимит" in _answers(telegram)[0]
+
+
+def test_payload_carries_source_check_from_order_but_not_supplier_price():
+    """Наличие у источника, проверенное при оформлении, — в данные Claude; закупочная цена — нет."""
+    from django.utils import timezone
+
+    medicine = _medicine("CIPRALEX 10 mg tablet", price="300.00")
+    order = _order([medicine.base_product])
+    order.items.update(
+        source_availability_status="out_of_stock", source_checked_at=timezone.now(),
+        source_price=Decimal("123.45"), source_currency="TRY",
+    )
+
+    payload = ai_draft.order_payload(order, Catalog(currency="TRY"))
+
+    assert payload["items"][0]["source_check_at_order"]["availability"] == "нет в наличии"
+    assert "123.45" not in json.dumps(payload, ensure_ascii=False)
