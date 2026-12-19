@@ -262,7 +262,7 @@ def test_successful_draft_is_recorded_and_sent(telegram):
     assert run.report["order_number"] == order.number and run.report["model"] == "claude-sonnet-5-5"
     (text,) = [payload["text"] for method, payload in telegram if method == "sendMessage"]
     assert text.startswith("<b>✉️ Черновик ИИ — проверьте перед отправкой</b>")
-    assert "Цена из каталога" in text and "<pre>Здравствуйте, Иван Петров! Цена 300 TRY.</pre>" in text
+    assert "Цена из каталога" in text and "<pre>Здравствуйте, Иван Петров! Цена 300 TRY.\n\nПодпишитесь на наш Telegram-канал, чтобы не потерять нас: https://t.me/mudaroba_store</pre>" in text
     order.refresh_from_db()
     assert (order.status, order.processing_status) == status_before
     assert cache.get(ai_draft.lock_key(order.pk)) is None
@@ -345,3 +345,18 @@ def test_payload_carries_source_check_from_order_but_not_supplier_price():
 
     assert payload["items"][0]["source_check_at_order"]["availability"] == "нет в наличии"
     assert "123.45" not in json.dumps(payload, ensure_ascii=False)
+
+
+def test_main_draft_ends_with_telegram_channel_link(telegram):
+    order = _order([_medicine("CIPRALEX 10 mg tablet").base_product], locale="en")
+    claude = FakeClaude(_submit("Hello! Price 300 TRY."))
+
+    with patch("apps.orders.ai_draft.anthropic_client", return_value=claude), patch.object(ai_draft.settings, "ANTHROPIC_API_KEY", "k"):
+        assert ai_draft.deliver_draft(order.pk, CHAT, 5)
+
+    (text,) = [payload["text"] for method, payload in telegram if method == "sendMessage"]
+    assert "Follow our Telegram channel so you don't lose touch with us: https://t.me/mudaroba_store</pre>" in text
+    assert "t.me/mudaroba" not in json.dumps(claude.requests)
+
+    settings_ = ai_draft.draft_settings()
+    assert settings_["CHANNEL_URL"] == "https://t.me/mudaroba_store"

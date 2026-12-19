@@ -61,6 +61,7 @@ def draft_settings() -> dict:
     return {
         "ENABLED": False, "MODEL": "claude-sonnet-5-5", "EFFORT": "medium",
         "MAX_USD_PER_DRAFT": 0.5, "MAX_USD_PER_DAY": 5.0, "MAX_STEPS": 8,
+        "CHANNEL_URL": "https://t.me/mudaroba_store",
         **(getattr(settings, "ORDER_AI_DRAFT", None) or {}),
     }
 
@@ -430,6 +431,21 @@ def finalize_text(text: str, order) -> str:
     return text
 
 
+CHANNEL_LINE = {
+    "ru": "Подпишитесь на наш Telegram-канал, чтобы не потерять нас: {url}",
+    "en": "Follow our Telegram channel so you don't lose touch with us: {url}",
+}
+
+
+def with_channel_link(text: str, locale: str) -> str:
+    """Строка со ссылкой на наш Telegram-канал в конце черновика (просьба владельца 19.12.2026: сайт
+    бывает недоступен, клиент не должен потеряться). Ссылка — ORDER_AI_DRAFT["CHANNEL_URL"]; пусто — строки нет."""
+    url = str(draft_settings().get("CHANNEL_URL") or "").strip()
+    if not url or url in text:
+        return text
+    return f"{text}\n\n{CHANNEL_LINE['en' if locale == 'en' else 'ru'].format(url=url)}"
+
+
 def find_order_analogs(order, catalog: Catalog) -> list[dict]:
     """Аналоги к каждой позиции заявки — отбор кодом (Catalog.find_analogs); позиции без аналогов пропускаются."""
     groups, seen = [], set()
@@ -776,7 +792,7 @@ def deliver_draft(order_id, chat_id, reply_to=None, requested_by: str = "") -> b
                 buttons = _chat_buttons(order, text, label, with_text=False)
             return buttons
 
-        client_text = finalize_text(draft.client_text, order)
+        client_text = with_channel_link(finalize_text(draft.client_text, order), message_locale(order.locale))
         messages = draft_messages(order, draft, client_text)
         sent = None
         for index, text in enumerate(messages):

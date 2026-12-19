@@ -1150,6 +1150,8 @@ ORDER_AI_DRAFT = {
     'MAX_USD_PER_DAY': env.float("ORDER_AI_DRAFT_MAX_USD_PER_DAY", default=5.0),
     # Обращений к Claude за один черновик (каждое — шаг с вызовом функций каталога).
     'MAX_STEPS': env.int("ORDER_AI_DRAFT_MAX_STEPS", default=8),
+    # Ссылка на наш Telegram-канал в конце черновика («чтобы не потеряться»); пусто — без строки
+    'CHANNEL_URL': env("ORDER_AI_DRAFT_CHANNEL_URL", default="https://t.me/mudaroba_store"),
 }
 
 # CoinRemitter (crypto payments)
