@@ -12,14 +12,11 @@ from .serializers import MedicineProductImageSerializer, _resolve_file_url
 logger = logging.getLogger(__name__)
 
 
-def build_medicine_reference_payload(product, request, limit):
-    """Build the existing public analog/reference response for a medicine."""
-    preferred_currency = (
-        request.headers.get("X-Currency")
-        or request.query_params.get("currency")
-        or "TRY"
-    ).upper()
-
+def analog_candidates(product):
+    """Аналоги лекарства так же, как на его странице: то же вещество, код АТХ, группа SGK
+    или явная ссылка источника. (queryset MedicineProduct без заглушек, явные ссылки);
+    queryset None — искать не по чему. Им же пользуется «Черновик ИИ» (apps/orders/ai_draft.py).
+    """
     active_ingredient = (product.active_ingredient or "").strip()
     atc_code = (product.atc_code or "").strip()
     sgk_equivalent_code = (product.sgk_equivalent_code or "").strip()
@@ -56,12 +53,7 @@ def build_medicine_reference_payload(product, request, limit):
             has_filters = True
 
     if not has_filters:
-        return {
-            "count": 0,
-            "active_ingredient": None,
-            "atc_code": None,
-            "results": [],
-        }
+        return None, explicit_refs
 
     # В одном запросе Postgres проверял дешёвое по оценке условие на заглушку
     # раньше OR-фильтра — детоаст дампов парсера у всех ~12 тыс. лекарств,
@@ -73,13 +65,37 @@ def build_medicine_reference_payload(product, request, limit):
         .order_by()
         .values_list("pk", flat=True)
     )
-    analogs = (
+    return (
         MedicineProduct.objects.filter(pk__in=candidate_ids)
         .exclude(
             models.Q(external_data__has_key="is_stub")
             & models.Q(external_data__is_stub=True)
         )
         .defer("external_data")
+    ), explicit_refs
+
+
+def build_medicine_reference_payload(product, request, limit):
+    """Build the existing public analog/reference response for a medicine."""
+    preferred_currency = (
+        request.headers.get("X-Currency")
+        or request.query_params.get("currency")
+        or "TRY"
+    ).upper()
+
+    active_ingredient = (product.active_ingredient or "").strip()
+    atc_code = (product.atc_code or "").strip()
+    sgk_equivalent_code = (product.sgk_equivalent_code or "").strip()
+    candidates, explicit_refs = analog_candidates(product)
+    if candidates is None:
+        return {
+            "count": 0,
+            "active_ingredient": None,
+            "atc_code": None,
+            "results": [],
+        }
+    analogs = (
+        candidates
         .select_related("brand", "category")
         .prefetch_related("gallery_images")
         .order_by("-is_available", "price")[:limit]

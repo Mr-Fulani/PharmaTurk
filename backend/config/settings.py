@@ -1107,6 +1107,7 @@ AI_CONFIG = {
             "gpt-4o": {"input": 2.50, "cached_input": 1.25, "output": 10.00},
             "claude-haiku-5-5": {"input": 0.10, "cached_input": 0.01, "output": 0.50},
             "claude-opus-5-5": {"input": 4.00, "cached_input": 0.20, "output": 20.00},
+            "claude-sonnet-5-5": {"input": 2.00, "cached_input": 0.10, "output": 10.00},
             "text-embedding-3-small": {"input": 0.02, "output": 0},
         },
     ),
@@ -1136,6 +1137,22 @@ OPENAI_API_KEY = env("OPENAI_API_KEY", default="")
 ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY", default="")
 # false — сайт не обращается к OpenAI совсем: нет запасного пути для текста, RAG-эмбеддингов и анализа картинок.
 AI_OPENAI_ENABLED = env.bool("AI_OPENAI_ENABLED", default=True)
+# «Черновик ИИ» под заявкой в Telegram (apps/orders/ai_draft.py, docs/ORDER_PROCESSING.md): Claude
+# готовит менеджеру черновик ответа клиенту по нашему каталогу. Клиенту бот не пишет. Только Claude.
+ORDER_AI_DRAFT = {
+    # Выключено, пока владелец не включит: без этого кнопки нет.
+    'ENABLED': env.bool("ORDER_AI_DRAFT_ENABLED", default=False),
+    # Sonnet 5.5 — выбор владельца 19.12.2026
+    'MODEL': env("ORDER_AI_DRAFT_MODEL", default="claude-sonnet-5-5"),
+    'EFFORT': env("ORDER_AI_DRAFT_EFFORT", default="medium"),
+    # Лимиты расходов в долларах: на один черновик и на сутки (сумма всех черновиков за день).
+    'MAX_USD_PER_DRAFT': env.float("ORDER_AI_DRAFT_MAX_USD_PER_DRAFT", default=0.5),
+    'MAX_USD_PER_DAY': env.float("ORDER_AI_DRAFT_MAX_USD_PER_DAY", default=5.0),
+    # Обращений к Claude за один черновик (каждое — шаг с вызовом функций каталога).
+    'MAX_STEPS': env.int("ORDER_AI_DRAFT_MAX_STEPS", default=8),
+    # Ссылка на наш Telegram-канал в конце черновика («чтобы не потеряться»); пусто — без строки
+    'CHANNEL_URL': env("ORDER_AI_DRAFT_CHANNEL_URL", default="https://t.me/mudaroba_store"),
+}
 
 # CoinRemitter (crypto payments)
 COINREMITTER_API_KEY = env("COINREMITTER_API_KEY", default="")

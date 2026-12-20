@@ -375,6 +375,8 @@ class AIRun(models.Model):
         RETRY_TITLES = 'retry_titles', 'Перегенерация отклонённых названий БАДов'
         CLOSE_MODERATION = 'close_moderation', 'Закрытие решённых записей модерации'
         MEDICINE_PARAGRAPHS = 'medicine_paragraphs', 'Перевод абзацев инструкций (Batch API)'
+        # Учёт «Черновика ИИ» по заявке (apps/orders/ai_draft.py): одна запись — один черновик
+        ORDER_DRAFT = 'order_draft', 'Черновик ответа клиенту по заявке'
 
     class Status(models.TextChoices):
         DRAFT = 'draft', 'Черновик'
