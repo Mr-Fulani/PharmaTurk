@@ -9,7 +9,7 @@ packages = [{ include = "config" }, { include = "api" }, { include = "apps" }]
 [tool.poetry.dependencies]
 python = "^3.12"
 Django = "^5.2.20"
-sqlparse = ">=0.6.0,<0.7.0"
+sqlparse = ">=0.6.1,<0.7.0"
 djangorestframework = "^3.18.2"
 drf-spectacular = "^0.27.2"
 djangorestframework-simplejwt = "^5.3.1"
@@ -42,7 +42,7 @@ torch = [
     { version = "2.13.0", markers = "sys_platform == 'darwin'" },
     { version = "2.13.0+cpu", source = "pytorch-cpu", markers = "sys_platform != 'darwin'" },
 ]
-transformers = "^5.14.1"
+transformers = "^5.25.0"
 sentence-transformers = "^5.7.0"
 requests = "^2.31.0"
 weasyprint = "^70.0"
