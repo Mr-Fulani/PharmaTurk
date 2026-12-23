@@ -11,8 +11,9 @@ from django.core.cache import cache
 
 from apps.ai.models import AIRun
 from apps.catalog.models import MedicineProduct
-from apps.orders import ai_draft
+from apps.orders import ai_draft, chat_text
 from apps.orders.ai_draft import Catalog, DraftError, check_draft, generate_draft, redact_contacts
+from apps.orders.chat_text import BLOCK_MARK
 from apps.orders.models import ClientMessageTemplate, Order, OrderItem
 from apps.orders.telegram_buttons import AI_DRAFT_BUTTON, order_keyboard
 from apps.users.telegram_auth import process_telegram_webhook
@@ -317,7 +318,9 @@ def test_enabled_button_queues_once_while_draft_is_running(telegram):
         _press(order)
         _press(order)
 
-    delay.assert_called_once_with(order.pk, int(CHAT), 5, "Анвар")
+    (args, _kwargs) = delay.call_args
+    assert delay.call_count == 1 and args[:4] == (order.pk, int(CHAT), 5, "Анвар")
+    assert args[4]  # метка строки «Готовлю черновик ИИ…» в сообщении заявки
     assert _answers(telegram)[0].startswith("Готовлю черновик ИИ")
     assert "уже готовится" in _answers(telegram)[1]
 
@@ -391,3 +394,96 @@ def test_supplement_analogs_need_same_ingredient_and_other_goods_only_when_out_o
 
     result = Catalog(currency="TRY").find_analogs(ordered.base_product_id)
     assert [card["id"] for card in result["analogs"]] == [same.base_product_id]
+
+
+# --- черновик внутри сообщения заявки (apps/orders/chat_text.py) ---------------------------------
+
+
+def _edits(telegram):
+    return [payload for method, payload in telegram if method == "editMessageText"]
+
+
+def _sent(telegram):
+    return [payload["text"] for method, payload in telegram if method == "sendMessage"]
+
+
+def _press_and_get_token(order):
+    with patch("apps.orders.tasks.prepare_order_ai_draft_task.delay") as delay:
+        _press(order)
+    return delay.call_args[0][4]
+
+
+def _deliver(order, token, *responses):
+    claude = FakeClaude(*responses)
+    with patch("apps.orders.ai_draft.anthropic_client", return_value=claude), patch.object(ai_draft.settings, "ANTHROPIC_API_KEY", "k"):
+        return ai_draft.deliver_draft(order.pk, int(CHAT), 5, "Анвар", token)
+
+
+def test_draft_replaces_pending_line_inside_order_message(telegram, later):
+    order = _order([_medicine("CIPRALEX 10 mg tablet").base_product])
+
+    token = _press_and_get_token(order)
+
+    pending = _edits(telegram)[0]
+    assert pending["text"] == "Заявка" + BLOCK_MARK + "🤖 Готовлю черновик ИИ…"
+    assert _deliver(order, token, _submit("Здравствуйте! Цена 300 TRY.", notes=("Цена из каталога",)))
+
+    ready = _edits(telegram)[1]
+    assert ready["message_id"] == 5 and "Готовлю" not in ready["text"]
+    assert ready["text"].startswith("Заявка" + BLOCK_MARK + "✉️ Черновик ИИ — проверьте перед отправкой · заявка №")
+    assert "• Цена из каталога" in ready["text"] and "Цена 300 TRY." in ready["text"]
+    assert [entity["type"] for entity in ready["entities"]] == ["bold", "bold", "italic", "pre"]
+    assert _texts(ready["reply_markup"])[0] == "✖ Скрыть текст"
+    assert not _sent(telegram)  # нового сообщения в чате нет
+    assert later.call_count == 2  # своё сворачивание и у строки «Готовлю…», и у черновика
+
+
+def test_analogs_fit_into_the_same_block(telegram):
+    original = _medicine("CIPRALEX 10 mg tablet", price="300.00", available=False)
+    _medicine("ESCITOLAM 10 mg tablet", price="200.00")
+    order = _order([original.base_product])
+
+    assert _deliver(order, _press_and_get_token(order), _submit("Здравствуйте! CIPRALEX нет в продаже."))
+
+    ready = _edits(telegram)[1]
+    assert "✉️ Черновик ИИ: аналоги" in ready["text"] and "• ESCITOLAM 10 mg tablet — 200.00 TRY" in ready["text"]
+    assert not _sent(telegram)
+
+
+def test_error_replaces_pending_line(telegram):
+    order = _order([_medicine("CIPRALEX 10 mg tablet").base_product])
+    token = _press_and_get_token(order)
+
+    assert not ai_draft.deliver_draft(order.pk, int(CHAT), 5, "Анвар", token)  # ключа Claude нет
+
+    failed = _edits(telegram)[1]
+    assert failed["text"].startswith("Заявка" + BLOCK_MARK + "⚠️ Черновик ИИ по заявке №")
+    assert "ANTHROPIC_API_KEY" in failed["text"] and "Готовлю" not in failed["text"]
+    assert not _sent(telegram)
+
+
+def test_draft_goes_separately_when_pending_line_is_gone_or_block_does_not_fit(telegram):
+    order = _order([_medicine("CIPRALEX 10 mg tablet").base_product])
+    token = _press_and_get_token(order)
+    chat_text.forget(int(CHAT), 5)  # менеджер скрыл строку или сменил статус
+    cache.delete(ai_draft.lock_key(order.pk))
+
+    assert _deliver(order, token, _submit("Здравствуйте! Цена 300 TRY."))
+
+    (text,) = _sent(telegram)
+    assert text.startswith("<b>✉️ Черновик ИИ — проверьте перед отправкой</b>")
+    assert len(_edits(telegram)) == 1  # только строка «Готовлю…»
+
+    # Заявка длинная: черновик в неё не влезает — строка убирается, черновик отдельным сообщением
+    telegram.clear()
+    process_telegram_webhook({"callback_query": {
+        "id": "cb2", "from": {"id": MEMBER, "first_name": "Анвар"}, "data": f"o:{order.pk}:new:a",
+        "message": {"message_id": 6, "chat": {"id": int(CHAT)}, "text": "З" * 4000},
+    }})
+    snapshot = cache.get(chat_text._key(int(CHAT), 6))
+    claude = FakeClaude(_submit("Здравствуйте! Цена 300 TRY."))
+    with patch("apps.orders.ai_draft.anthropic_client", return_value=claude), patch.object(ai_draft.settings, "ANTHROPIC_API_KEY", "k"):
+        assert ai_draft.deliver_draft(order.pk, int(CHAT), 6, "Анвар", snapshot["token"])
+
+    assert _edits(telegram)[-1]["text"] == "З" * 4000  # заявка вернулась к исходному виду
+    assert len(_sent(telegram)) == 1 and cache.get(chat_text._key(int(CHAT), 6)) is None

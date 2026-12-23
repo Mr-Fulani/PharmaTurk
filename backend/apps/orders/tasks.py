@@ -744,11 +744,27 @@ def _order_item_blocks(order, drug_checks: dict, with_links: bool = True) -> tup
 
 
 @app.task(soft_time_limit=5 * 60, time_limit=6 * 60)
-def prepare_order_ai_draft_task(order_id: int, chat_id, reply_to=None, requested_by: str = "") -> bool:
+def prepare_order_ai_draft_task(order_id: int, chat_id, reply_to=None, requested_by: str = "", token: str = "") -> bool:
     """«Черновик ИИ» по кнопке под заявкой (apps/orders/ai_draft.py). Без повторов: каждый — расход."""
     from .ai_draft import deliver_draft
 
-    return deliver_draft(order_id, chat_id, reply_to, requested_by)
+    return deliver_draft(order_id, chat_id, reply_to, requested_by, token)
+
+
+@app.task
+def collapse_order_chat_text_task(chat_id, message_id, token: str) -> bool:
+    """Сворачивает текст, раскрытый в сообщении заявки, если раскрыт всё ещё он (apps/orders/chat_text.py)."""
+    from .chat_text import collapse
+
+    return collapse(chat_id, message_id, token)
+
+
+@app.task
+def delete_order_chat_message_task(chat_id, message_id) -> bool:
+    """Удаляет отдельное сообщение с текстом для менеджера; уже убранное кнопкой — не ошибка."""
+    from .telegram_buttons import _call
+
+    return bool(_call("deleteMessage", chat_id=chat_id, message_id=message_id))
 
 
 @app.task(bind=True, autoretry_for=(Exception,), retry_backoff=30, max_retries=TELEGRAM_MAX_RETRIES)

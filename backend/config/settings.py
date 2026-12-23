@@ -1153,6 +1153,9 @@ ORDER_AI_DRAFT = {
     # Ссылка на наш Telegram-канал в конце черновика («чтобы не потеряться»); пусто — без строки
     'CHANNEL_URL': env("ORDER_AI_DRAFT_CHANNEL_URL", default="https://t.me/mudaroba_store"),
 }
+# Тексты для менеджера в чате заявок (готовое сообщение клиенту, «Черновик ИИ») раскрываются внутри
+# сообщения заявки и сворачиваются сами через столько секунд (apps/orders/chat_text.py)
+ORDER_CHAT_INLINE_TEXT_SECONDS = env.int("ORDER_CHAT_INLINE_TEXT_SECONDS", default=600)
 
 # CoinRemitter (crypto payments)
 COINREMITTER_API_KEY = env("COINREMITTER_API_KEY", default="")

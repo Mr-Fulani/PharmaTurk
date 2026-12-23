@@ -10,6 +10,7 @@ from django.contrib.admin.sites import AdminSite
 from django.core.cache import cache
 
 from apps.orders.admin import ClientMessageTemplateAdmin
+from apps.orders.chat_text import BLOCK_MARK
 from apps.orders.client_messages import build_client_message, is_abroad, render_client_message, review_link
 from apps.orders.models import ClientMessageTemplate, Order, OrderItem, SourcingRequest
 from apps.orders.sourcing import create_order_for_sourcing_request
@@ -283,8 +284,8 @@ def test_bot_marks_abroad_variant_next_to_title(telegram):
 
     _press(f"o:{order.id}:new:t:shipped")
 
-    sent = _calls(telegram, "sendMessage")[0]
-    assert f"<b>Заказ отправлен</b> (вариант: вне России) · заявка №{order.number}" in sent["text"]
+    shown = _calls(telegram, "editMessageText")[0]
+    assert f"Заказ отправлен (вариант: вне России) · заявка №{order.number}" in shown["text"]
 
 
 def test_edited_template_is_used_and_unknown_placeholder_survives():
@@ -327,33 +328,35 @@ def test_message_button_opens_menu_of_templates(telegram):
     assert not _calls(telegram, "sendMessage")
 
 
-def test_short_template_is_sent_to_same_chat_with_prefilled_chat_link(telegram):
+def test_short_template_opens_inside_order_message_with_prefilled_chat_link(telegram):
     order = _order()
 
     assert _press(f"o:{order.id}:new:t:shipped") is True
 
-    sent = _calls(telegram, "sendMessage")[0]
+    shown = _calls(telegram, "editMessageText")[0]
     text = render_client_message("shipped", order)
-    assert sent["chat_id"] == int(CHAT) and sent["parse_mode"] == "HTML"
-    assert sent["reply_parameters"]["message_id"] == 5
-    assert f"<b>Заказ отправлен</b> · заявка №{order.number}" in sent["text"]
-    assert sent["text"].endswith(f"<pre>{text}</pre>")
-    button = sent["reply_markup"]["inline_keyboard"][0][0]
+    assert shown["chat_id"] == int(CHAT) and shown["message_id"] == 5
+    assert shown["text"].startswith("Заявка" + BLOCK_MARK + f"✉️ Заказ отправлен · заявка №{order.number}\n")
+    assert shown["text"].endswith(text)
+    assert [entity["type"] for entity in shown["entities"]] == ["bold", "pre"]
+    hide, button = shown["reply_markup"]["inline_keyboard"][0][0], shown["reply_markup"]["inline_keyboard"][1][0]
+    assert hide["text"] == "✖ Скрыть текст"
     assert button["text"] == "💬 Открыть чат в WhatsApp"
     assert button["url"].startswith("https://wa.me/79990001122?text=%D0%97")
-    assert _calls(telegram, "answerCallbackQuery")[0]["text"] == "Текст готов — он ниже."
+    assert _calls(telegram, "answerCallbackQuery")[0]["text"].startswith("Текст — в сообщении заявки.")
+    assert not _calls(telegram, "sendMessage")  # нового сообщения в чате нет
     order.refresh_from_db()
     assert order.processing_status == PS.NEW  # сообщение отметку не меняет
 
 
-def test_long_template_opens_plain_chat_and_escapes_text(telegram):
+def test_long_template_opens_plain_chat_and_keeps_text_as_is(telegram):
     order = _order(items=(("Товар <A&B>", 1, "10"),))
 
     _press(f"o:{order.id}:new:t:air")
 
-    sent = _calls(telegram, "sendMessage")[0]
-    assert "• Товар &lt;A&amp;B&gt; × 1" in sent["text"]
-    assert sent["reply_markup"]["inline_keyboard"][0][0]["url"] == "https://wa.me/79990001122"
+    shown = _calls(telegram, "editMessageText")[0]
+    assert "• Товар <A&B> × 1" in shown["text"]  # разметка — entities, экранировать нечего
+    assert shown["reply_markup"]["inline_keyboard"][1][0]["url"] == "https://wa.me/79990001122"
 
 
 def test_message_without_usable_contact_has_no_chat_buttons(telegram):
@@ -361,7 +364,7 @@ def test_message_without_usable_contact_has_no_chat_buttons(telegram):
 
     _press(f"o:{order.id}:new:t:shipped")
 
-    assert "reply_markup" not in _calls(telegram, "sendMessage")[0]
+    assert not any("Открыть чат" in text for text in _texts(_calls(telegram, "editMessageText")[0]["reply_markup"]))
 
 
 def test_message_is_available_from_old_notification(telegram):
@@ -369,8 +372,9 @@ def test_message_is_available_from_old_notification(telegram):
 
     _press(f"o:{order.id}:new:t:shipped")  # кнопки показаны при «Новой», заявка уже отправлена
 
-    assert len(_calls(telegram, "sendMessage")) == 1
-    assert not _calls(telegram, "editMessageText")
+    (shown,) = _calls(telegram, "editMessageText")
+    assert "📌 Статус" not in shown["text"]  # текст раскрыт, отметка не тронута
+    assert not _calls(telegram, "sendMessage")
 
 
 def test_hint_buttons_after_shipped_and_done_lead_to_templates():
@@ -390,6 +394,7 @@ def test_stranger_gets_no_text(telegram):
     _press(f"o:{order.id}:new:m", user_id=STRANGER)
 
     assert not _calls(telegram, "sendMessage") and not _calls(telegram, "editMessageReplyMarkup")
+    assert not _calls(telegram, "editMessageText")
     assert all(answer["text"].startswith("Нет доступа") for answer in _calls(telegram, "answerCallbackQuery"))
 
 
@@ -400,5 +405,5 @@ def test_deleted_or_unknown_template_is_answered_not_crashed(telegram):
     assert _press(f"o:{order.id}:new:t:review") is True
     assert _press(f"o:{order.id}:new:t:nope") is True
 
-    assert not _calls(telegram, "sendMessage")
+    assert not _calls(telegram, "sendMessage") and not _calls(telegram, "editMessageText")
     assert all("не найден" in answer["text"] for answer in _calls(telegram, "answerCallbackQuery"))
