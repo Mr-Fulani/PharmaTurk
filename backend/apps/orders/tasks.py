@@ -7,7 +7,7 @@ import logging
 import re
 import socket
 from datetime import timedelta
-from html import escape, unescape
+from html import escape
 from urllib.parse import quote
 
 import requests
@@ -599,17 +599,15 @@ def _split_tg_text(text: str) -> list[str]:
 def _tg_delivery_steps(text: str, attachment: bytes | None, short_caption: str) -> list[tuple[str, bytes | None]]:
     """Что отправить менеджеру, по порядку: пары (текст, вложение).
 
-    Текст, который влезает в подпись, идёт подписью к вложению. Длинный — отдельными
-    сообщениями, вложение с short_caption следом: подпись длиннее предела Telegram отвергает
-    ответом 400, и пропало бы всё. Предел подписи Telegram считает по тексту без тегов.
-    На повторе шаги те же, отправленные пропускаются по счётчику.
+    Вложение (чек, фото) идёт первым, с короткой подписью short_caption; за ним текст — одним
+    сообщением или несколькими. Кнопки обработки встают под последним шагом, то есть под текстом:
+    только в текст бот может раскрыть готовое сообщение клиенту и черновик ИИ (chat_text) — у
+    подписи предел 1024 знака (решение владельца 23.12.2026; раньше короткий текст шёл подписью
+    к вложению). Без вложения уходит только текст. На повторе шаги те же, отправленные
+    пропускаются по счётчику.
     """
-    if attachment and _tg_length(unescape(_TG_TAG_RE.sub("", text))) <= TELEGRAM_CAPTION_LIMIT:
-        return [(text, attachment)]
-    steps = [(part, None) for part in _split_tg_text(text)]
-    if attachment:
-        steps.append((short_caption, attachment))
-    return steps
+    steps = [(short_caption, attachment)] if attachment else []
+    return steps + [(part, None) for part in _split_tg_text(text)]
 
 
 def _tg_write_line(obj, number, item_names=(), sourcing: bool = False, locale: str = "ru") -> str:

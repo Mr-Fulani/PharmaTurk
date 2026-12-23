@@ -90,13 +90,26 @@ class LongOrderTextTests(SimpleTestCase):
         select_related.return_value.get.return_value = _order(comment=comment)
         return notify_new_order_telegram.apply(kwargs={"order_id": 9})
 
-    def test_short_comment_stays_in_the_caption(self, select_related, post, *_):
+    def test_receipt_goes_first_and_short_text_follows_as_message(self, select_related, post, *_):
+        """Чек — отдельным сообщением с короткой подписью, текст заявки — за ним: под текстом встают кнопки."""
         telegram = FakeTelegram(post)
 
         self._run(select_related, "Позвоните вечером")
 
         calls = telegram.delivered()
-        self.assertEqual([call.method for call in calls], ["sendDocument"])
+        self.assertEqual([call.method for call in calls], ["sendDocument", "sendMessage"])
+        self.assertIn("REQ-9", calls[0].text)
+        self.assertNotIn("Позвоните вечером", calls[0].text)
+        self.assertIn("Позвоните вечером", calls[1].text)
+
+    def test_short_text_without_pdf_is_one_message(self, select_related, post, load_pdf, *_):
+        load_pdf.return_value = None
+        telegram = FakeTelegram(post)
+
+        self._run(select_related, "Позвоните вечером")
+
+        calls = telegram.delivered()
+        self.assertEqual([call.method for call in calls], ["sendMessage"])
         self.assertIn("Позвоните вечером", calls[0].text)
 
     def test_comment_over_caption_limit_reaches_manager_with_receipt(self, select_related, post, *_):
@@ -106,11 +119,11 @@ class LongOrderTextTests(SimpleTestCase):
         self._run(select_related, comment)
 
         calls = telegram.delivered()
-        self.assertEqual([call.method for call in calls], ["sendMessage", "sendDocument"])
-        self.assertIn(comment.strip(), calls[0].text)
-        self.assertIn("+79990000000", calls[0].text)
-        self.assertIn("REQ-9", calls[1].text)
-        self.assertLessEqual(_tg_length(calls[1].text), TELEGRAM_CAPTION_LIMIT)
+        self.assertEqual([call.method for call in calls], ["sendDocument", "sendMessage"])
+        self.assertIn(comment.strip(), calls[1].text)
+        self.assertIn("+79990000000", calls[1].text)
+        self.assertIn("REQ-9", calls[0].text)
+        self.assertLessEqual(_tg_length(calls[0].text), TELEGRAM_CAPTION_LIMIT)
 
     def test_comment_over_message_limit_is_delivered_in_parts(self, select_related, post, *_):
         telegram = FakeTelegram(post)
@@ -119,8 +132,8 @@ class LongOrderTextTests(SimpleTestCase):
         self._run(select_related, " ".join(words))
 
         calls = telegram.delivered()
-        self.assertEqual(calls[-1].method, "sendDocument")
-        texts = [call.text for call in calls[:-1]]
+        self.assertEqual([call.method for call in calls], ["sendDocument"] + ["sendMessage"] * (len(calls) - 1))
+        texts = [call.text for call in calls[1:]]
         self.assertGreater(len(texts), 1)
         for text in texts:
             self.assertLessEqual(_tg_length(text), TELEGRAM_MESSAGE_LIMIT)
@@ -148,20 +161,21 @@ class LongOrderTextTests(SimpleTestCase):
         calls = telegram.delivered(CUSTOMER)
         self.assertEqual([call.method for call in calls], ["sendDocument"])
 
-    def test_failed_receipt_retry_does_not_repeat_delivered_text(self, select_related, post, *_):
-        # Текст дошёл (1), чек упал на 503 (2), покупатель (3), на повторе только чек (4)
+    def test_failed_text_retry_does_not_repeat_delivered_receipt(self, select_related, post, *_):
+        # Чек дошёл (1), текст упал на 503 (2), покупатель (3), на повторе только текст (4)
         telegram = FakeTelegram(post, failures={2: 503})
 
         self._run(select_related, "Очень подробный комментарий. " * 40)
 
         self.assertEqual(
             [call.method for call in telegram.delivered()],
-            ["sendMessage", "sendDocument", "sendDocument"],
+            ["sendDocument", "sendMessage", "sendMessage"],
         )
         self.assertEqual(len(telegram.delivered(CUSTOMER)), 1)
 
     def test_failed_part_retry_resumes_from_that_part(self, select_related, post, *_):
-        telegram = FakeTelegram(post, failures={2: 429})
+        # Чек (1), первая часть текста (2), вторая упала (3)
+        telegram = FakeTelegram(post, failures={3: 429})
 
         # Слова разные: одинаковые части комментария не спутать с повтором отправки
         self._run(select_related, " ".join(f"слово{index}" for index in range(1300)))
@@ -261,25 +275,26 @@ class LongSourcingTextTests(SimpleTestCase):
         )
         return notify_sourcing_request_telegram.apply(args=[4])
 
-    def test_short_text_stays_in_the_photo_caption(self, get_request, post):
+    def test_photo_goes_first_and_short_text_follows_as_message(self, get_request, post):
         telegram = FakeTelegram(post)
 
         self._run(get_request, "Нужен размер M")
 
         calls = telegram.delivered()
-        self.assertEqual([call.method for call in calls], ["sendPhoto"])
-        self.assertIn("Нужен размер M", calls[0].text)
+        self.assertEqual([call.method for call in calls], ["sendPhoto", "sendMessage"])
+        self.assertNotIn("Нужен размер M", calls[0].text)
+        self.assertIn("Нужен размер M", calls[1].text)
 
-    def test_long_text_goes_in_full_before_the_photo(self, get_request, post):
+    def test_long_text_goes_in_full_after_the_photo(self, get_request, post):
         telegram = FakeTelegram(post)
         comment = "снэйк_кейс " * 180
 
         self._run(get_request, comment)
 
         calls = telegram.delivered()
-        self.assertEqual([call.method for call in calls], ["sendMessage", "sendPhoto"])
-        self.assertIn(comment.strip(), calls[0].text)
-        self.assertIn("+79990001122", calls[0].text)
+        self.assertEqual([call.method for call in calls], ["sendPhoto", "sendMessage"])
+        self.assertIn(comment.strip(), calls[1].text)
+        self.assertIn("+79990001122", calls[1].text)
         for call in calls:
             _assert_valid_html(self, call.text)
 
@@ -289,7 +304,7 @@ class LongSourcingTextTests(SimpleTestCase):
 
         self._run(get_request, "Нужен  NEXIUM 40 mg\n& <аналог>?")
 
-        text = telegram.delivered()[0].text
+        text = telegram.delivered()[-1].text
         self.assertIn(
             '<a href="https://site.test/admin/drug_check/drugreferenceentry/lookup/'
             '?q=%D0%9D%D1%83%D0%B6%D0%B5%D0%BD%20NEXIUM%2040%20mg%20%26%20%3C%D0%B0%D0%BD%D0%B0%D0%BB%D0%BE%D0%B3%3E%3F">'
@@ -305,7 +320,7 @@ class LongSourcingTextTests(SimpleTestCase):
 
         self._run(get_request, "я" * 500)
 
-        self.assertIn('lookup/?q=' + "%D1%8F" * 100 + '">', telegram.delivered()[0].text)
+        self.assertIn('lookup/?q=' + "%D1%8F" * 100 + '">', telegram.delivered()[-1].text)
 
     @override_settings(SITE_URL="https://site.test")
     def test_request_without_text_links_to_the_empty_lookup(self, get_request, post):
@@ -313,14 +328,14 @@ class LongSourcingTextTests(SimpleTestCase):
 
         self._run(get_request, "")
 
-        self.assertIn('<a href="https://site.test/admin/drug_check/drugreferenceentry/lookup/">', telegram.delivered()[0].text)
+        self.assertIn('<a href="https://site.test/admin/drug_check/drugreferenceentry/lookup/">', telegram.delivered()[-1].text)
 
-    def test_failed_photo_retry_does_not_repeat_delivered_text(self, get_request, post):
+    def test_failed_text_retry_does_not_repeat_delivered_photo(self, get_request, post):
         telegram = FakeTelegram(post, failures={2: 503})
 
         self._run(get_request, "снэйк_кейс " * 180)
 
         self.assertEqual(
             [call.method for call in telegram.delivered()],
-            ["sendMessage", "sendPhoto", "sendPhoto"],
+            ["sendPhoto", "sendMessage", "sendMessage"],
         )
