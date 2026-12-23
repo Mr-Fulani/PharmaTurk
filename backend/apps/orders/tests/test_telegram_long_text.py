@@ -66,6 +66,7 @@ class FakeTelegram:
             method=method,
             chat_id=payload["chat_id"],
             text=payload.get("text") or payload.get("caption") or "",
+            buttons=bool(payload.get("reply_markup")),
         )
         self.calls.append(call)
         failure = self.failures.get(len(self.calls))
@@ -173,6 +174,32 @@ class LongOrderTextTests(SimpleTestCase):
         )
         self.assertEqual(len(telegram.delivered(CUSTOMER)), 1)
 
+    def test_text_with_buttons_is_sent_when_receipt_vanishes_before_retry(self, select_related, post, load_pdf, *_):
+        # Чек дошёл (1), текст упал (2), покупатель (3); на повторе чек не прочитался — текст всё равно уходит (4)
+        load_pdf.side_effect = [PDF, None]
+        telegram = FakeTelegram(post, failures={2: 503})
+
+        self._run(select_related, "Позвоните вечером")
+
+        calls = telegram.delivered()
+        self.assertEqual([call.method for call in calls], ["sendDocument", "sendMessage", "sendMessage"])
+        self.assertIn("Позвоните вечером", calls[-1].text)
+        self.assertTrue(calls[-1].buttons)
+
+    def test_text_is_not_repeated_when_receipt_appears_on_retry(self, select_related, post, load_pdf, *_):
+        # Чека нет: первая часть текста дошла (1), вторая упала (2); на повторе чек появился
+        load_pdf.side_effect = [None, PDF]
+        telegram = FakeTelegram(post, failures={2: 429})
+
+        self._run(select_related, " ".join(f"слово{index}" for index in range(1300)))
+
+        calls = telegram.delivered()
+        self.assertEqual([call.method for call in calls[:4]], ["sendMessage", "sendMessage", "sendDocument", "sendMessage"])
+        texts = Counter(call.text for call in calls if call.method == "sendMessage")
+        self.assertEqual(calls[1].text, calls[3].text)  # повтор начался с упавшей части
+        self.assertEqual([text for text, sent in texts.items() if sent > 1], [calls[1].text])  # остальные — по разу
+        self.assertEqual([call.buttons for call in calls], [False] * (len(calls) - 1) + [True])
+
     def test_failed_part_retry_resumes_from_that_part(self, select_related, post, *_):
         # Чек (1), первая часть текста (2), вторая упала (3)
         telegram = FakeTelegram(post, failures={3: 429})
@@ -259,7 +286,7 @@ class SplitTextTests(SimpleTestCase):
 @patch("apps.orders.tasks.requests.post")
 @patch("apps.orders.models.SourcingRequest.objects.get")
 class LongSourcingTextTests(SimpleTestCase):
-    def _run(self, get_request, comment):
+    def _run(self, get_request, comment, image=None):
         get_request.return_value = SimpleNamespace(
             pk=4,
             source_url="https://example.com/item_1",
@@ -271,7 +298,7 @@ class LongSourcingTextTests(SimpleTestCase):
             contact_channel="whatsapp",
             contact_username="",
             locale="",
-            image=SimpleNamespace(open=lambda mode: BytesIO(b"jpeg-bytes")),
+            image=image or SimpleNamespace(open=lambda mode: BytesIO(b"jpeg-bytes")),
         )
         return notify_sourcing_request_telegram.apply(args=[4])
 
@@ -339,3 +366,35 @@ class LongSourcingTextTests(SimpleTestCase):
             [call.method for call in telegram.delivered()],
             ["sendPhoto", "sendMessage", "sendMessage"],
         )
+
+    @staticmethod
+    def _image(*readable):
+        """Фото, которое открывается не на каждой попытке: readable — по попыткам."""
+        attempts = iter(readable)
+
+        def open_(mode):
+            if next(attempts):
+                return BytesIO(b"jpeg-bytes")
+            raise OSError("хранилище недоступно")
+
+        return SimpleNamespace(open=open_)
+
+    def test_text_is_sent_when_photo_vanishes_before_retry(self, get_request, post):
+        telegram = FakeTelegram(post, failures={2: 503})
+
+        self._run(get_request, "Нужен размер M", image=self._image(True, False))
+
+        calls = telegram.delivered()
+        self.assertEqual([call.method for call in calls], ["sendPhoto", "sendMessage", "sendMessage"])
+        self.assertIn("Нужен размер M", calls[-1].text)
+
+    def test_text_is_not_repeated_when_photo_appears_on_retry(self, get_request, post):
+        telegram = FakeTelegram(post, failures={2: 429})
+
+        self._run(get_request, " ".join(f"слово{index}" for index in range(1300)), image=self._image(False, True))
+
+        calls = telegram.delivered()
+        self.assertEqual([call.method for call in calls[:4]], ["sendMessage", "sendMessage", "sendPhoto", "sendMessage"])
+        texts = Counter(call.text for call in calls if call.method == "sendMessage")
+        self.assertEqual(calls[1].text, calls[3].text)
+        self.assertEqual([text for text, sent in texts.items() if sent > 1], [calls[1].text])

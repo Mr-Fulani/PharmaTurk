@@ -596,18 +596,24 @@ def _split_tg_text(text: str) -> list[str]:
     return parts
 
 
-def _tg_delivery_steps(text: str, attachment: bytes | None, short_caption: str) -> list[tuple[str, bytes | None]]:
-    """Что отправить менеджеру, по порядку: пары (текст, вложение).
+def _tg_delivery_steps(
+    text: str, attachment: bytes | None, short_caption: str, attachment_sent: bool = False, text_steps_sent: int = 0,
+) -> list[tuple[str, bytes | None]]:
+    """Что осталось отправить менеджеру, по порядку: пары (текст, вложение).
 
     Вложение (чек, фото) идёт первым, с короткой подписью short_caption; за ним текст — одним
     сообщением или несколькими. Кнопки обработки встают под последним шагом, то есть под текстом:
     только в текст бот может раскрыть готовое сообщение клиенту и черновик ИИ (chat_text) — у
     подписи предел 1024 знака (решение владельца 23.12.2026; раньше короткий текст шёл подписью
-    к вложению). Без вложения уходит только текст. На повторе шаги те же, отправленные
-    пропускаются по счётчику.
+    к вложению). Без вложения уходит только текст.
+
+    На повторе вложение и части текста считаются раздельно (attachment_sent, text_steps_sent):
+    вложение между попытками может пропасть или появиться (чек не прочитался, фото не открылось),
+    и общий счётчик шагов сдвинулся бы — текст с кнопками не ушёл бы совсем или часть его
+    задвоилась бы.
     """
-    steps = [(short_caption, attachment)] if attachment else []
-    return steps + [(part, None) for part in _split_tg_text(text)]
+    steps = [(short_caption, attachment)] if attachment and not attachment_sent else []
+    return steps + [(part, None) for part in _split_tg_text(text)[text_steps_sent:]]
 
 
 def _tg_write_line(obj, number, item_names=(), sourcing: bool = False, locale: str = "ru") -> str:
@@ -773,6 +779,7 @@ def notify_new_order_telegram(
     locale: str = 'ru',
     customer_notified: bool = False,
     admin_steps_sent: int = 0,
+    admin_attachment_sent: bool = False,
     drug_checks: dict | None = None,
     drug_check_text: str | None = None,
 ) -> None:
@@ -782,7 +789,8 @@ def notify_new_order_telegram(
     PDF чека читается напрямую из доверенного R2 bucket либо генерируется заново.
     При временном сбое Telegram повторяется только сообщение менеджеру: покупателю задача
     пишет один раз (customer_notified), иначе после обрыва связи он получил бы дубль.
-    Длинный текст менеджеру уходит по шагам, повтор продолжает с шага admin_steps_sent.
+    Менеджеру уходят чек и текст по частям; повтор продолжает с части текста admin_steps_sent,
+    а дошедший чек (admin_attachment_sent) не шлёт снова.
     Итог проверки лекарств заявки (TD-044, ≤ 15 с) считается один раз и передаётся в повтор
     (drug_checks): текст и шаги на повторе те же. drug_check_text — прежний аргумент, его могут
     нести повторы, поставленные до выкатки; не используется.
@@ -952,18 +960,25 @@ def notify_new_order_telegram(
                 admin_text = _admin_text(_order_item_blocks(order, drug_checks, with_links=False)[0])
             except Exception:
                 logger.warning("order_telegram_items_failed", exc_info=True)
-        admin_steps = _tg_delivery_steps(admin_text, pdf_bytes, f"🧾 Чек к заказу <code>{h(order.number)}</code>")
+        admin_steps = _tg_delivery_steps(
+            admin_text, pdf_bytes, f"🧾 Чек к заказу <code>{h(order.number)}</code>",
+            admin_attachment_sent, admin_steps_sent,
+        )
         from .telegram_buttons import order_keyboard
 
         # Кнопки обработки — под последним сообщением; на повторе шаг и кнопки те же
         admin_keyboard = order_keyboard(order, item_names=item_names)
         try:
-            for step_text, step_document in admin_steps[admin_steps_sent:]:
+            for index, (step_text, step_document) in enumerate(admin_steps):
+                is_last_text = index == len(admin_steps) - 1 and not step_document
                 _send_tg(
                     admin_chat_id, step_text, document=step_document, filename=filename, parse_mode="HTML",
-                    reply_markup=admin_keyboard if admin_steps_sent == len(admin_steps) - 1 else None,
+                    reply_markup=admin_keyboard if is_last_text else None,
                 )
-                admin_steps_sent += 1
+                if step_document:
+                    admin_attachment_sent = True
+                else:
+                    admin_steps_sent += 1
         except TelegramTemporaryError as exc:
             logger.warning("Telegram send error for order %s: %s", order.number, exc)
             admin_error = exc
@@ -1010,6 +1025,7 @@ def notify_new_order_telegram(
                 "locale": locale,
                 "customer_notified": True,
                 "admin_steps_sent": admin_steps_sent,
+                "admin_attachment_sent": admin_attachment_sent,
                 "drug_checks": drug_checks,
             },
             countdown=30 * 2 ** self.request.retries,
@@ -1017,7 +1033,7 @@ def notify_new_order_telegram(
 
 
 @app.task(bind=True, max_retries=TELEGRAM_MAX_RETRIES)
-def notify_sourcing_request_telegram(self, request_id: int, steps_sent: int = 0) -> None:
+def notify_sourcing_request_telegram(self, request_id: int, steps_sent: int = 0, photo_sent: bool = False) -> None:
     """Уведомляет менеджеров (TELEGRAM_ORDERS_CHAT_ID, иначе TELEGRAM_CHAT_ID) о заявке «Найдём товар по ссылке или фото»."""
     from .models import SourcingRequest
     from .services import CONTACT_CHANNEL_TRANSLATIONS, translate_method
@@ -1114,18 +1130,23 @@ def notify_sourcing_request_telegram(self, request_id: int, steps_sent: int = 0)
         from .telegram_buttons import order_keyboard
 
         keyboard = order_keyboard(order)
-    steps = _tg_delivery_steps(text, photo, f"Фото к заявке <code>{h(number)}</code>")
+    # Фото и части текста считаются раздельно: steps_sent — только текст
+    steps = _tg_delivery_steps(text, photo, f"Фото к заявке <code>{h(number)}</code>", photo_sent, steps_sent)
     try:
-        for step_text, step_photo in steps[steps_sent:]:
-            resp = _send_step(step_text, step_photo, keyboard if steps_sent == len(steps) - 1 else None)
+        for index, (step_text, step_photo) in enumerate(steps):
+            is_last_text = index == len(steps) - 1 and not step_photo
+            resp = _send_step(step_text, step_photo, keyboard if is_last_text else None)
             if not resp.ok:
                 logger.warning("Telegram sourcing notification failed for %s: HTTP %s", req.pk, resp.status_code)
-            steps_sent += 1
+            if step_photo:
+                photo_sent = True
+            else:
+                steps_sent += 1
     except TelegramTemporaryError as exc:
         raise self.retry(
             exc=exc,
             args=(),
-            kwargs={"request_id": request_id, "steps_sent": steps_sent},
+            kwargs={"request_id": request_id, "steps_sent": steps_sent, "photo_sent": photo_sent},
             countdown=30 * 2 ** self.request.retries,
         )
 
