@@ -381,15 +381,48 @@ def test_long_order_notification_has_buttons_only_on_last_message(*_):
 @patch("apps.orders.tasks.generate_and_save_receipt", return_value=("", None))
 @patch("apps.drug_check.service.order_checks", return_value={})
 @patch("apps.orders.tasks._load_receipt_pdf_from_storage", return_value=b"%PDF")
-def test_receipt_document_carries_buttons_as_json_string(*_):
+def test_buttons_stand_under_order_text_not_under_receipt(*_):
+    """Чек уходит первым, без кнопок; кнопки — под текстом заявки: в него раскрывается текст для менеджера."""
     order = _order()
 
     with patch("apps.orders.tasks.requests.post", return_value=SimpleNamespace(status_code=200, ok=True)) as post:
         notify_new_order_telegram.run(order_id=order.id)
 
-    data = post.call_args.kwargs["data"]
-    assert post.call_args.args[0].endswith("/sendDocument")
-    assert f"o:{order.id}:new:s:in_progress" in data["reply_markup"]
+    receipt, text = post.call_args_list
+    assert receipt.args[0].endswith("/sendDocument") and "reply_markup" not in receipt.kwargs["data"]
+    assert order.number in receipt.kwargs["data"]["caption"]
+    assert text.args[0].endswith("/sendMessage") and "Иван Петров" in text.kwargs["json"]["text"]
+    assert _data(text.kwargs["json"]["reply_markup"], "🛠 Взять в работу") == f"o:{order.id}:new:s:in_progress"
+
+
+@patch("apps.orders.tasks.generate_and_save_receipt", return_value=("", None))
+@patch("apps.drug_check.service.order_checks", return_value={})
+@patch("apps.orders.tasks._load_receipt_pdf_from_storage", return_value=None)
+def test_order_text_with_buttons_is_sent_even_without_receipt(*_):
+    order = _order()
+
+    with patch("apps.orders.tasks.requests.post", return_value=SimpleNamespace(status_code=200, ok=True)) as post:
+        notify_new_order_telegram.run(order_id=order.id)
+
+    (text,) = post.call_args_list
+    assert text.args[0].endswith("/sendMessage")
+    assert _data(text.kwargs["json"]["reply_markup"], "🛠 Взять в работу") == f"o:{order.id}:new:s:in_progress"
+
+
+@patch("apps.orders.tasks.generate_and_save_receipt", return_value=("", None))
+@patch("apps.drug_check.service.order_checks", return_value={})
+@patch("apps.orders.tasks._load_receipt_pdf_from_storage", return_value=b"%PDF")
+def test_long_order_with_receipt_has_buttons_on_last_text_message(*_):
+    order = _order(comment="слово " * 1500)
+
+    with patch("apps.orders.tasks.requests.post", return_value=SimpleNamespace(status_code=200, ok=True)) as post:
+        notify_new_order_telegram.run(order_id=order.id)
+
+    calls = post.call_args_list
+    assert calls[0].args[0].endswith("/sendDocument") and "reply_markup" not in calls[0].kwargs["data"]
+    texts = [call.kwargs["json"] for call in calls[1:]]
+    assert len(texts) > 1 and all(call.args[0].endswith("/sendMessage") for call in calls[1:])
+    assert ["reply_markup" in message for message in texts] == [False] * (len(texts) - 1) + [True]
 
 
 # ─── Команда /orders ──────────────────────────────────────────────────────────

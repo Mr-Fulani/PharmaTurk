@@ -2,8 +2,9 @@
 
 Кнопка под уведомлением о заявке в Telegram-чате заявок (apps/orders/telegram_buttons.py) ставит
 фоновую задачу; задача собирает данные заявки без контактов клиента, даёт Claude функции нашего
-каталога (только чтение), проверяет ответ кодом и присылает в тот же чат черновик и сводку для
-менеджера. Клиенту бот не пишет: текст копирует и отправляет менеджер.
+каталога (только чтение), проверяет ответ кодом и показывает черновик и сводку для менеджера
+внутри сообщения заявки (apps/orders/chat_text.py). Клиенту бот не пишет: текст копирует и
+отправляет менеджер.
 
 Что уходит в Claude: товары, количества, цены и суммы заявки, язык, «Россия / вне России», страна и
 город сохранённого адреса, комментарий без телефонов, e-mail и ников. Имя и номер заявки
@@ -37,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 HEADER = "✉️ Черновик ИИ — проверьте перед отправкой"
 ANALOGS_HEADER = "✉️ Черновик ИИ: аналоги (второе сообщение, по желанию) — проверьте перед отправкой"
+PENDING = "🤖 Готовлю черновик ИИ…"
 LOCK_SECONDS = 10 * 60
 SEARCH_LIMIT = 8
 ANALOG_LIMIT = 5
@@ -765,41 +767,62 @@ def record_run(order, draft: Draft | None, error: str = "", spent: Decimal = Dec
 TG_LIMIT = 4096
 
 
-def _send(chat_id, text: str, reply_to=None, buttons=None):
-    from .telegram_buttons import _call, _rows
-
-    payload = {
-        "chat_id": chat_id, "text": text, "parse_mode": "HTML", "link_preview_options": {"is_disabled": True},
-    }
-    if reply_to:
-        payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
-    if buttons:
-        payload["reply_markup"] = {"inline_keyboard": _rows(buttons)}
-    return _call("sendMessage", **payload)
-
-
-def draft_messages(order, draft: Draft, client_text: str) -> list[str]:
-    """Сводка для менеджера и черновик клиенту; не влезают в одно сообщение — два сообщения."""
-    from .tasks import _tg_html_escape as h
-
-    lines = [f"<b>{h(HEADER)}</b> · заявка №{h(order.number)}", "", "<b>Только для менеджера:</b>"]
-    lines += [f"• {h(note)}" for note in draft.manager_notes] or ["• (Claude не оставил заметок)"]
-    lines += [f"⚠️ {h(warning)}" for warning in draft.warnings]
-    lines += [
-        f"<i>Модель {h(draft.model)}, шагов {draft.steps}, стоимость ${draft.cost_usd:.4f}. "
-        "Цены и наличие — по данным каталога; у поставщика их подтверждаете вы.</i>",
-        "",
-        "Нажмите на текст ниже — он скопируется. Клиенту отправляете вы, бот клиенту не пишет.",
+def draft_parts(order, draft: Draft, client_text: str) -> tuple[list, list]:
+    """Сводка для менеджера и текст клиенту — части блока chat_text (текст, разметка)."""
+    summary = [(HEADER, "bold"), (f" · заявка №{order.number}\n\n", None), ("Только для менеджера:", "bold"), ("\n", None)]
+    lines = [f"• {note}" for note in draft.manager_notes] or ["• (Claude не оставил заметок)"]
+    lines += [f"⚠️ {warning}" for warning in draft.warnings]
+    summary += [
+        ("\n".join(lines) + "\n", None),
+        (
+            f"Модель {draft.model}, шагов {draft.steps}, стоимость ${draft.cost_usd:.4f}. "
+            "Цены и наличие — по данным каталога; у поставщика их подтверждаете вы.",
+            "italic",
+        ),
+        ("\n\nНажмите на текст ниже — он скопируется. Клиенту отправляете вы, бот клиенту не пишет.", None),
     ]
-    summary, body = "\n".join(lines), f"<pre>{h(client_text)}</pre>"
-    if len(summary) + len(body) + 2 <= TG_LIMIT:
-        return [f"{summary}\n\n{body}"]
-    return [summary, body]
+    return summary, [(client_text, "pre")]
 
 
-def deliver_draft(order_id, chat_id, reply_to=None, requested_by: str = "") -> bool:
-    """Фоновая задача кнопки: черновик в чат заявок. Заявка и её статусы не меняются."""
-    from .telegram_buttons import CHAT_LINK_LIMIT, _chat_buttons
+def analogs_parts(order, analogs: str) -> list:
+    return [
+        (ANALOGS_HEADER, "bold"),
+        (
+            f" · заявка №{order.number}\n"
+            "Список собран кодом: для лекарств — то же вещество, та же дозировка и та же форма, в продаже.\n\n",
+            None,
+        ),
+        (analogs[:TG_LIMIT - 400], "pre"),
+    ]
+
+
+def deliver_draft(order_id, chat_id, reply_to=None, requested_by: str = "", token: str = "") -> bool:
+    """Фоновая задача кнопки: черновик в чат заявок. Заявка и её статусы не меняются.
+
+    token — метка строки «Готовлю черновик ИИ…» в сообщении заявки: черновик или сообщение об
+    ошибке встаёт на её место. Строки уже нет (скрыли, сменили статус, раскрыли другой текст),
+    текст не влезает или кнопки стоят под чеком — уходит отдельным сообщением с кнопкой «Убрать».
+    """
+    from . import chat_text
+    from .telegram_buttons import _chat_rows
+
+    order = None
+
+    def inline(parts, rows=((),)) -> bool:
+        nonlocal token
+        new = chat_text.replace(chat_id, reply_to, token, order, parts, rows) if order is not None else ""
+        token = new or token
+        return bool(new)
+
+    def separate(parts, rows=((),)) -> bool:
+        # Строка «Готовлю…» в заявке больше не нужна: текст уходит отдельным сообщением
+        nonlocal token
+        chat_text.collapse(chat_id, reply_to, token)
+        token = ""
+        return chat_text.send_separate(chat_id, reply_to, order_id, parts, rows)
+
+    def show(parts, rows=((),)) -> bool:
+        return inline(parts, rows) or separate(parts, rows)
 
     try:
         order = (
@@ -808,52 +831,45 @@ def deliver_draft(order_id, chat_id, reply_to=None, requested_by: str = "") -> b
             .filter(pk=order_id).first()
         )
         if order is None:
-            _send(chat_id, "Черновик ИИ: заявка не найдена — возможно, её удалили.", reply_to)
+            show([("Черновик ИИ: заявка не найдена — возможно, её удалили.", None)])
             return False
         if not is_enabled():
-            _send(chat_id, "Черновик ИИ выключен в настройках сайта.", reply_to)
+            show([("Черновик ИИ выключен в настройках сайта.", None)])
             return False
         if day_limit_reached():
-            _send(chat_id, "Черновик ИИ: дневной лимит расходов исчерпан — попробуйте завтра.", reply_to)
+            show([("Черновик ИИ: дневной лимит расходов исчерпан — попробуйте завтра.", None)])
             return False
-        from .tasks import _tg_html_escape as h
-
         try:
             draft = generate_draft(order)
         except DraftError as exc:
             record_run(order, None, str(exc), exc.spent, requested_by)
-            _send(chat_id, f"⚠️ Черновик ИИ по заявке №{h(order.number)} не получился: {h(exc)}\nЗаявка не изменилась.", reply_to)
+            show([(f"⚠️ Черновик ИИ по заявке №{order.number} не получился: {exc}\nЗаявка не изменилась.", None)])
             return False
         except Exception:
             logger.exception("order_ai_draft failed for order %s", order_id)
             record_run(order, None, "внутренняя ошибка", requested_by=requested_by)
-            _send(chat_id, f"⚠️ Черновик ИИ по заявке №{h(order.number)} не получился из-за ошибки на сайте. Заявка не изменилась.", reply_to)
+            show([(f"⚠️ Черновик ИИ по заявке №{order.number} не получился из-за ошибки на сайте. Заявка не изменилась.", None)])
             return False
         record_run(order, draft, requested_by=requested_by)
 
-        def chat_buttons(text):
-            label = "💬 Открыть чат в {}"
-            buttons = _chat_buttons(order, text, label)
-            if not buttons or any(len(button["url"]) > CHAT_LINK_LIMIT for button in buttons):
-                buttons = _chat_buttons(order, text, label, with_text=False)
-            return buttons
-
         client_text = with_channel_link(finalize_text(draft.client_text, order), message_locale(order.locale))
-        messages = draft_messages(order, draft, client_text)
-        sent = None
-        for index, text in enumerate(messages):
-            last = index == len(messages) - 1
-            sent = _send(chat_id, text, reply_to, chat_buttons(client_text) if last else None)
-        if draft.analogs_text:
-            # Аналоги — отдельным черновиком: менеджер отправит его, только если клиенту это нужно
-            analogs = finalize_text(draft.analogs_text, order)
-            _send(
-                chat_id,
-                f"<b>{h(ANALOGS_HEADER)}</b> · заявка №{h(order.number)}\n"
-                "Список собран кодом: для лекарств — то же вещество, та же дозировка и та же форма, в продаже.\n\n"
-                f"<pre>{h(analogs)[:TG_LIMIT - 400]}</pre>",
-                reply_to, chat_buttons(analogs),
-            )
-        return bool(sent)
+        summary, body = draft_parts(order, draft, client_text)
+        rows = _chat_rows(order, client_text)
+        # Аналоги — второй текст: менеджер отправит его, только если клиенту это нужно
+        analogs = finalize_text(draft.analogs_text, order) if draft.analogs_text else ""
+        extra = analogs_parts(order, analogs) if analogs else []
+        if extra and inline(summary + body + [("\n\n", None)] + extra, rows):
+            # Всё в одном блоке внутри сообщения заявки
+            return True
+        if chat_text.fits(summary + body):
+            sent = show(summary + body, rows)
+        else:
+            # Даже отдельным сообщением не влезает: сводка и текст — два сообщения
+            separate(summary)
+            sent = separate(body, rows)
+        if extra:
+            # Аналоги в блок не влезли: отдельным сообщением
+            chat_text.send_separate(chat_id, reply_to, order_id, extra, _chat_rows(order, analogs))
+        return sent
     finally:
         cache.delete(lock_key(order_id))

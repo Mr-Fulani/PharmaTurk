@@ -19,7 +19,7 @@ from .client_messages import ABROAD_MARK, build_client_message
 from .contacts import contact_links, contact_message, order_item_names
 from .models import ClientMessageTemplate, Order
 from .processing import change_processing
-from . import ai_draft
+from . import ai_draft, chat_text
 from .tasks import _admin_url, _orders_chat_id, _tg_html_escape, _tg_length
 
 logger = logging.getLogger(__name__)
@@ -105,8 +105,11 @@ def _chat_buttons(order, text: str, label: str, with_text: bool = True) -> list:
     ]
 
 
-def order_keyboard(order, menu: str = "main", item_names=None) -> dict:
-    """Клавиатура под уведомлением: шаги от текущей отметки (menu="main") или причины отказа ("fail")."""
+def order_keyboard(order, menu: str = "main", item_names=None, hide: bool = False) -> dict:
+    """Клавиатура под уведомлением: шаги от текущей отметки (menu="main") или причины отказа ("fail").
+
+    hide — в сообщении раскрыт текст для менеджера (chat_text): первой идёт кнопка «Скрыть текст».
+    """
     status = order.processing_status
     data = f"{CALLBACK_PREFIX}{order.id}:{status}"
     if menu == "fail":
@@ -124,7 +127,8 @@ def order_keyboard(order, menu: str = "main", item_names=None) -> dict:
         rows.append([{"text": "↩️ Назад", "callback_data": f"{data}:b"}])
         return {"inline_keyboard": rows}
 
-    rows = _rows([{"text": BUTTONS[step], "callback_data": f"{data}:s:{step}"} for step in NEXT.get(status, [])])
+    rows = [[{"text": chat_text.HIDE_BUTTON, "callback_data": f"{data}:h"}]] if hide else []
+    rows += _rows([{"text": BUTTONS[step], "callback_data": f"{data}:s:{step}"} for step in NEXT.get(status, [])])
     extra = []
     if status == PS.CANCELLED:
         extra.append({"text": "↩️ Вернуть в работу", "callback_data": f"{data}:s:{PS.IN_PROGRESS}"})
@@ -145,20 +149,25 @@ def order_keyboard(order, menu: str = "main", item_names=None) -> dict:
     return {"inline_keyboard": rows}
 
 
-def _call(method: str, **payload):
-    """Вызов Bot API из вебхука: результат или None. Адрес с токеном в журнал не попадает."""
+def _request(method: str, **payload) -> dict:
+    """Вызов Bot API: ответ Telegram как есть ({} — запрос не дошёл). Адрес с токеном в журнал не попадает."""
     token = getattr(settings, "TELEGRAM_BOT_TOKEN", "") or ""
     if not token:
-        return None
+        return {}
     try:
         data = requests.post(f"https://api.telegram.org/bot{token}/{method}", json=payload, timeout=5).json()
     except (requests.RequestException, ValueError) as exc:
         logger.warning("Telegram %s failed: %s", method, type(exc).__name__)
-        return None
+        return {}
     if not data.get("ok"):
         logger.info("Telegram %s refused: %s", method, data.get("description"))
-        return None
-    return data.get("result") or True
+    return data
+
+
+def _call(method: str, **payload):
+    """Вызов Bot API из вебхука: результат или None."""
+    data = _request(method, **payload)
+    return (data.get("result") or True) if data.get("ok") else None
 
 
 def is_orders_member(user_id) -> bool:
@@ -226,7 +235,9 @@ def _refresh_message(message: dict, order) -> None:
     Текст берётся из самого сообщения, разметка возвращается его же entities: у текста это
     editMessageText, у чека или фото с подписью — editMessageCaption. Если Telegram правку
     текста не принял (например, с новой строкой он длиннее предела), меняются только кнопки.
+    Раскрытый текст для менеджера (chat_text) при этом сворачивается: текст заявки остаётся.
     """
+    chat_text.forget((message.get("chat") or {}).get("id"), message.get("message_id"))
     target = {
         "chat_id": (message.get("chat") or {}).get("id"),
         "message_id": message.get("message_id"),
@@ -236,7 +247,7 @@ def _refresh_message(message: dict, order) -> None:
     text = message.get("caption") if is_caption else message.get("text")
     done = None
     if text:
-        head = text.split(STATUS_MARK)[0]
+        head = text.split(chat_text.BLOCK_MARK)[0].split(STATUS_MARK)[0]
         entities = [
             entity
             for entity in message.get("caption_entities" if is_caption else "entities") or []
@@ -260,18 +271,27 @@ def _press(callback: dict) -> tuple[str, bool]:
     if not is_orders_member(tg_user.get("id")):
         return NO_ACCESS, True
     parts = (callback.get("data") or "").split(":")
+    message = callback.get("message") or {}
+    target = {"chat_id": (message.get("chat") or {}).get("id"), "message_id": message.get("message_id")}
+    if len(parts) >= 4 and parts[3] == "d":
+        # «Убрать» под отдельным сообщением с текстом: заявка для этого не нужна
+        if _call("deleteMessage", **target):
+            return "", False
+        return "Не получилось убрать: бот удаляет только сообщения младше 48 часов. Удалите его сами.", True
     order = Order.objects.filter(pk=parts[1]).first() if len(parts) >= 4 and parts[1].isdigit() else None
     if order is None:
         return "Заявка не найдена: возможно, её удалили.", True
     shown, action, value = parts[2], parts[3], parts[4] if len(parts) > 4 else ""
-    message = callback.get("message") or {}
-    target = {"chat_id": (message.get("chat") or {}).get("id"), "message_id": message.get("message_id")}
 
     if action == "t":
         # Готовое сообщение от отметки не зависит: его можно взять и со старого уведомления
         return _send_client_message(message, order, value)
     if action == "a":
         return _start_ai_draft(message, order, tg_user)
+    if action == "h":
+        if chat_text.hide(message, order):
+            return "Текст скрыт.", False
+        return "Не получилось скрыть текст. Попробуйте ещё раз.", True
     if order.processing_status != shown:
         # Кнопки устарели: отметку уже сменили (другой администратор или админка)
         _refresh_message(message, order)
@@ -283,7 +303,7 @@ def _press(callback: dict) -> tuple[str, bool]:
         _call("editMessageReplyMarkup", reply_markup=order_keyboard(order, menu="msg"), **target)
         return "Выберите сообщение", False
     if action == "b":
-        _call("editMessageReplyMarkup", reply_markup=order_keyboard(order), **target)
+        _call("editMessageReplyMarkup", reply_markup=order_keyboard(order, hide=chat_text.is_expanded(message)), **target)
         return "", False
     if action == "s" and value in PS.values and value != PS.CANCELLED:
         status, reason = value, ""
@@ -303,41 +323,50 @@ def _press(callback: dict) -> tuple[str, bool]:
     return f"Статус: {_status_text(order)}", False
 
 
-def _send_client_message(message: dict, order, key: str) -> tuple[str, bool]:
-    """Присылает в тот же чат готовый текст для клиента. Клиенту бот не пишет: отправляет менеджер.
+def _chat_rows(order, text: str) -> list:
+    """Варианты кнопок «Открыть чат»: с набранным текстом, если ссылка не слишком длинная, и просто чат.
 
-    Текст идёт блоком <pre>: нажатие копирует его целиком и без разметки. Кнопки открывают
-    чат с клиентом — с уже набранным текстом, если ссылка с ним не слишком длинная.
+    Второй вариант — запасной: длинный текст в ссылку не помещается, а ссылку с текстом Telegram
+    может не принять. Без годного контакта — один вариант без кнопок.
+    """
+    label = "💬 Открыть чат в {}"
+    buttons = _chat_buttons(order, text, label)
+    if not buttons:
+        return [[]]
+    options = [_rows(buttons)] if all(len(button["url"]) <= CHAT_LINK_LIMIT for button in buttons) else []
+    return options + [_rows(_chat_buttons(order, text, label, with_text=False))]
+
+
+def _send_client_message(message: dict, order, key: str) -> tuple[str, bool]:
+    """Показывает готовый текст для клиента. Клиенту бот не пишет: отправляет менеджер.
+
+    Текст раскрывается внутри сообщения заявки (chat_text) блоком «pre»: нажатие копирует его
+    целиком и без разметки. Кнопки открывают чат с клиентом — с уже набранным текстом, если ссылка
+    с ним не слишком длинная. Не влезает или кнопки стоят под чеком — отдельное сообщение.
     """
     text, abroad = build_client_message(key, order) if key in ClientMessageTemplate.Key.values else ("", False)
     if not text:
         return "Текст этого сообщения не найден. Проверьте «Готовые сообщения клиенту» в админке.", True
-    h = _tg_html_escape
-    payload = {
-        "chat_id": (message.get("chat") or {}).get("id"),
-        "text": (
-            f"✉️ <b>{h(ClientMessageTemplate.Key(key).label)}</b>"
-            f"{f' (вариант: {ABROAD_MARK})' if abroad else ''} · заявка №{h(order.number)}\n"
-            "Нажмите на текст — он скопируется. Клиенту его отправляете вы, бот клиенту не пишет.\n\n"
-            f"<pre>{h(text)}</pre>"
-        ),
-        "parse_mode": "HTML",
-        "link_preview_options": {"is_disabled": True},
-        "reply_parameters": {"message_id": message.get("message_id"), "allow_sending_without_reply": True},
-    }
-    label = "💬 Открыть чат в {}"
-    buttons = _chat_buttons(order, text, label)
-    fits = all(len(button["url"]) <= CHAT_LINK_LIMIT for button in buttons)
-    plain = _chat_buttons(order, text, label, with_text=False)
-    sent = buttons and fits and _call("sendMessage", reply_markup={"inline_keyboard": _rows(buttons)}, **payload)
-    if not sent:
-        # Длинный текст в ссылку не помещается (или Telegram её не принял): открывается просто чат
-        sent = _call("sendMessage", **(payload | ({"reply_markup": {"inline_keyboard": _rows(plain)}} if plain else {})))
-    return ("Текст готов — он ниже.", False) if sent else ("Не получилось отправить текст. Попробуйте ещё раз.", True)
+    parts = [
+        ("✉️ ", None),
+        (str(ClientMessageTemplate.Key(key).label), "bold"),
+        (f"{f' (вариант: {ABROAD_MARK})' if abroad else ''} · заявка №{order.number}\n{chat_text.COPY_HINT}\n\n", None),
+        (text, "pre"),
+    ]
+    chat_id, message_id = (message.get("chat") or {}).get("id"), message.get("message_id")
+    rows = _chat_rows(order, text)
+    if chat_text.expand(chat_id, message_id, chat_text.base_of(message), order, parts, rows):
+        return f"Текст — в сообщении заявки. Свернётся сам через {chat_text.minutes_text()}", False
+    if chat_text.send_separate(chat_id, message_id, order.pk, parts, rows):
+        return f"Текст готов — он ниже. Удалится сам через {chat_text.minutes_text()}", False
+    return "Не получилось показать текст. Попробуйте ещё раз.", True
 
 
 def _start_ai_draft(message: dict, order, tg_user: dict) -> tuple[str, bool]:
-    """Ставит «Черновик ИИ» в фоновую задачу. Второе нажатие, пока первый готовится, ничего не запускает."""
+    """Ставит «Черновик ИИ» в фоновую задачу. Второе нажатие, пока первый готовится, ничего не запускает.
+
+    В сообщении заявки появляется строка «Готовлю черновик ИИ…»: задача поставит черновик на её место.
+    """
     from .tasks import prepare_order_ai_draft_task
 
     if not ai_draft.is_enabled():
@@ -348,16 +377,17 @@ def _start_ai_draft(message: dict, order, tg_user: dict) -> tuple[str, bool]:
         return "Дневной лимит расходов на черновики ИИ исчерпан — попробуйте завтра.", True
     key = ai_draft.lock_key(order.pk)
     if not cache.add(key, True, ai_draft.LOCK_SECONDS):
-        return "Черновик по этой заявке уже готовится — подождите, он придёт сюда.", True
+        return "Черновик по этой заявке уже готовится — подождите, он появится здесь.", True
+    chat_id, message_id = (message.get("chat") or {}).get("id"), message.get("message_id")
+    token = chat_text.expand(chat_id, message_id, chat_text.base_of(message), order, [(ai_draft.PENDING, None)])
     try:
-        prepare_order_ai_draft_task.delay(
-            order.pk, (message.get("chat") or {}).get("id"), message.get("message_id"), _who(tg_user),
-        )
+        prepare_order_ai_draft_task.delay(order.pk, chat_id, message_id, _who(tg_user), token)
     except Exception:
         cache.delete(key)
+        chat_text.collapse(chat_id, message_id, token)
         logger.exception("order_ai_draft: task was not queued for order %s", order.pk)
         return "Не получилось запустить черновик. Попробуйте ещё раз позже.", True
-    return "Готовлю черновик ИИ — пришлю его сюда через 1–2 минуты.", False
+    return "Готовлю черновик ИИ — он появится здесь через 1–2 минуты.", False
 
 
 def handle_callback(callback: dict) -> bool:
