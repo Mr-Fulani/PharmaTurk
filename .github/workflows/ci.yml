@@ -142,9 +142,13 @@ jobs:
       - name: Validate installed dependencies
         run: poetry run python -m pip check
       - name: Audit Python runtime dependencies
+        # GHSA-rr9w-vmjp-9cg9 (Pillow <= 13.0.0, исправленной версии нет): падение
+        # процесса при делении в ImageMath. Проект и его зависимости ImageMath не
+        # вызывают. Исключение временное — убрать с выходом исправления (TD-051).
         run: >-
           pipx run --spec pip-audit==2.9.0 pip-audit
           --path "$(poetry env info --path)/lib/python3.12/site-packages"
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Django checks
         if: needs.scope.outputs.backend != 'false'
         run: poetry run python manage.py check
