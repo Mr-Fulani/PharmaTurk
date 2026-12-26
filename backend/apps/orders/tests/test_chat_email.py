@@ -45,7 +45,7 @@ def _settings(settings):
 @pytest.fixture
 def net():
     """Подменяет Bot API и Resend. net.mail_status — ответ почтового сервиса, net.member — статус в чате."""
-    state = SimpleNamespace(calls=[], mails=[], mail_status=200, member="member")
+    state = SimpleNamespace(calls=[], mails=[], mail_status=200, member="member", too_long="")
 
     def post(url, json=None, **kwargs):
         method = url.rsplit("/", 1)[1]
@@ -53,6 +53,8 @@ def net():
             state.mails.append(json)
             return SimpleNamespace(status_code=state.mail_status, text="")
         state.calls.append((method, json))
+        if state.too_long and method == "editMessageText" and state.too_long in json["text"]:
+            return SimpleNamespace(json=lambda: {"ok": False, "description": "Bad Request: message is too long"})
         result = True
         if method == "getChatMember":
             result = {"status": state.member}
@@ -136,7 +138,9 @@ def test_press_only_asks_for_confirmation_and_cancel_returns_buttons(net):
         asking = _confirm(net, opened)
 
     assert list(_buttons(asking["reply_markup"])) == [f"✅ Да, отправить на {MASKED}", CANCEL_BUTTON]
-    assert _answer(net)["text"].startswith(f"Отправить на {MASKED}?")
+    # Окно, а не мелькающая строка: в нём видно, с какого адреса уйдёт письмо
+    assert _answer(net)["show_alert"] is True
+    assert _answer(net)["text"].startswith(f"Письмо уйдёт с support@mudaroba.com на {MASKED}.")
     assert EMAIL not in str(net.calls)  # адрес целиком в чат не попадает
     delay.assert_not_called()
     assert not net.mails and not OrderClientEmail.objects.exists()
@@ -175,7 +179,8 @@ def test_yes_sends_exactly_shown_text_and_leaves_mark(net, caplog):
 
     collapsed = _calls(net, "editMessageText")[-1]
     assert re.fullmatch(
-        re.escape("📦 Новая заявка" + SENT_MARK) + r"\d\d\.\d\d \d\d:\d\d" + re.escape(STATUS_MARK + "Новая"),
+        re.escape("📦 Новая заявка" + SENT_MARK + "с support@mudaroba.com ") + r"\d\d\.\d\d \d\d:\d\d"
+        + re.escape(STATUS_MARK + "Новая"),
         collapsed["text"],
     )
     assert BLOCK_MARK not in collapsed["text"] and collapsed["entities"] == BASE_ENTITIES
@@ -187,6 +192,27 @@ def test_yes_sends_exactly_shown_text_and_leaves_mark(net, caplog):
 
     history = OrderAdmin(Order, admin.site).client_emails_history(order)
     assert "Заказ отправлен" in history and EMAIL in history and "Анвар" in history
+
+
+def test_sender_is_the_address_the_mail_really_goes_from(net, settings):
+    """Без API-провайдера письмо идёт через SMTP с DEFAULT_FROM_EMAIL — показывается именно он."""
+    settings.DEFAULT_FROM_EMAIL = "Mudaroba <no-reply@mudaroba.com>"
+    assert chat_email.sender() == "support@mudaroba.com"
+    settings.EMAIL_API_FROM = ""
+    assert chat_email.sender() == "no-reply@mudaroba.com"
+    settings.EMAIL_API_FROM, settings.EMAIL_API_PROVIDER = "support@mudaroba.com", ""
+    assert chat_email.sender() == "no-reply@mudaroba.com"
+
+
+def test_mark_without_sender_when_line_with_sender_does_not_fit(net):
+    delay = _yes(_confirm(net, _open(net, _order())))
+    net.too_long = "с support@mudaroba.com"
+
+    assert chat_email.deliver(*delay.call_args[0]) is True
+
+    collapsed = _calls(net, "editMessageText")[-1]
+    assert re.search(re.escape(SENT_MARK) + r"\d\d\.\d\d \d\d:\d\d", collapsed["text"])
+    assert not _calls(net, "sendMessage")
 
 
 def test_subject_follows_order_language(net):
@@ -269,5 +295,6 @@ def test_separate_message_gets_button_and_leaves_reply_with_mark(net):
     assert net.mails[0]["text"] == render_client_message("shipped", order)
     assert _calls(net, "deleteMessage") == [{"chat_id": CHAT, "message_id": 77}]
     mark = _calls(net, "sendMessage")[-1]
-    assert mark["text"].startswith("✉️ Отправлено на почту ") and mark["text"].endswith(f"· заявка №{order.number}")
+    assert mark["text"].startswith("✉️ Отправлено на почту с support@mudaroba.com ")
+    assert mark["text"].endswith(f"· заявка №{order.number}")
     assert mark["reply_parameters"]["message_id"] == 5 and "reply_markup" not in mark

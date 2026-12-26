@@ -4,12 +4,13 @@
 адрес почты. Нажатие ничего не отправляет: кнопки сменяются подтверждением с адресом получателя.
 После «Да» фоновая задача шлёт клиенту ровно показанный текст — он лежит в кэше под меткой кнопки
 и заново не собирается. Отправка записывается в OrderClientEmail (видно в админке заявки), в
-сообщении заявки остаётся строка «✉️ Отправлено на почту …». Статусы заявки не меняются.
+сообщении заявки остаётся строка «✉️ Отправлено на почту с <адрес отправителя> …». Статусы заявки не меняются.
 Включается переменной ORDER_CHAT_EMAIL_ENABLED. Описание — docs/ORDER_PROCESSING.md.
 """
 
 import logging
 import uuid
+from email.utils import parseaddr
 
 from django.conf import settings
 from django.core.cache import cache
@@ -52,6 +53,14 @@ def masked(address: str) -> str:
     """a…@domain — адрес для подтверждения и журнала: целиком он нигде не показывается."""
     name, _, domain = address.partition("@")
     return f"{name[:1]}…@{domain}"
+
+
+def sender() -> str:
+    """Адрес, с которого письмо реально уйдёт (как в _send): его видит менеджер до и после отправки."""
+    address = ""
+    if getattr(settings, "EMAIL_API_PROVIDER", ""):
+        address = (getattr(settings, "EMAIL_API_FROM", "") or "").strip()
+    return parseaddr(address or getattr(settings, "DEFAULT_FROM_EMAIL", ""))[1]
 
 
 def with_button(rows_options, order, text: str, title: str) -> list:
@@ -110,7 +119,7 @@ def press(message: dict, order, action: str, token: str, sent_by: str) -> tuple[
             [{"text": CONFIRM_BUTTON.format(masked(address)), "callback_data": f"{data}:y:{token}"}],
             [{"text": CANCEL_BUTTON, "callback_data": f"{data}:n:{token}"}],
         ]})
-        return f"Отправить на {masked(address)}? Подтвердите кнопкой под текстом.", False
+        return f"Письмо уйдёт с {sender()} на {masked(address)}. Подтвердите кнопкой под текстом.", True
     # «Да, отправить»: второе нажатие, пока письмо уходит или уже ушло, ничего не запускает
     if not cache.add(_lock(token), True, _ttl()):
         return "Это письмо уже отправляется или отправлено.", True
@@ -185,8 +194,10 @@ def deliver(order_id, token: str, chat_id, message_id, sent_by: str = "") -> boo
     cache.delete(_key(token))
     logger.info("order_chat_email: order %s sent to %s", order.number, masked(address))
 
-    line = SENT_MARK + f"{timezone.localtime(record.sent_at):%d.%m %H:%M}"
-    if entry.get("inline") and chat_text.collapse_with_line(chat_id, message_id, line):
+    when = f"{timezone.localtime(record.sent_at):%d.%m %H:%M}"
+    line = SENT_MARK + f"с {sender()} {when}"
+    # С адресом отправителя сообщение заявки не влезло в лимит Telegram — строка без него
+    if entry.get("inline") and chat_text.collapse_with_line(chat_id, message_id, line, SENT_MARK + when):
         return True
     reply_to = message_id
     if not entry.get("inline"):
