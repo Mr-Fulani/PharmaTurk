@@ -803,7 +803,7 @@ def deliver_draft(order_id, chat_id, reply_to=None, requested_by: str = "", toke
     ошибке встаёт на её место. Строки уже нет (скрыли, сменили статус, раскрыли другой текст),
     текст не влезает или кнопки стоят под чеком — уходит отдельным сообщением с кнопкой «Убрать».
     """
-    from . import chat_text
+    from . import chat_email, chat_text
     from .telegram_buttons import _chat_rows
 
     order = None
@@ -854,7 +854,8 @@ def deliver_draft(order_id, chat_id, reply_to=None, requested_by: str = "", toke
 
         client_text = with_channel_link(finalize_text(draft.client_text, order), message_locale(order.locale))
         summary, body = draft_parts(order, draft, client_text)
-        rows = _chat_rows(order, client_text)
+        # На почту кнопкой уходит только основной текст; аналоги менеджер отправляет сам
+        rows = chat_email.with_button(_chat_rows(order, client_text), order, client_text, "Черновик ИИ")
         # Аналоги — второй текст: менеджер отправит его, только если клиенту это нужно
         analogs = finalize_text(draft.analogs_text, order) if draft.analogs_text else ""
         extra = analogs_parts(order, analogs) if analogs else []

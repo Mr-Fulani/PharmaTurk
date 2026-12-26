@@ -2,7 +2,8 @@
 
 Готовое сообщение клиенту и «Черновик ИИ» не приходят новым сообщением в конец чата: бот
 дописывает блок под текстом заявки (editMessageText) и ставит кнопку «✖ Скрыть текст». Блок
-убирается кнопкой или сам — через ORDER_CHAT_INLINE_TEXT_SECONDS.
+убирается кнопкой или сам — через ORDER_CHAT_INLINE_TEXT_SECONDS. Кнопка «Отправить на почту» под
+текстом — apps/orders/chat_email.py.
 
 Текст заявки нигде не хранится насовсем: при нажатии он берётся из самого сообщения (Telegram
 присылает его вместе с нажатием), а на время, пока блок раскрыт, лежит в кэше — без него фоновая
@@ -159,6 +160,28 @@ def collapse(chat_id, message_id, token: str) -> bool:
         return False
     cache.delete(key)
     return _edit(chat_id, message_id, snapshot, Order.objects.filter(pk=snapshot.get("order_id")).first())
+
+
+def collapse_with_line(chat_id, message_id, line: str) -> bool:
+    """Сворачивает раскрытый блок и оставляет в тексте заявки строку line — перед строкой «Статус».
+
+    False — блока уже нет или со строкой сообщение не влезло (тогда блок просто свёрнут).
+    """
+    from .tasks import _tg_length
+    from .telegram_buttons import STATUS_MARK
+
+    key = _key(chat_id, message_id)
+    snapshot = cache.get(key)
+    if not snapshot:
+        return False
+    cache.delete(key)
+    order = Order.objects.filter(pk=snapshot.get("order_id")).first()
+    head, mark, status = snapshot["text"].partition(STATUS_MARK)
+    entities = [e for e in snapshot["entities"] if e["offset"] + e["length"] <= _tg_length(head)]
+    if _edit(chat_id, message_id, {**snapshot, "text": head + line + mark + status, "entities": entities}, order):
+        return True
+    _edit(chat_id, message_id, snapshot, order)
+    return False
 
 
 def hide(message: dict, order) -> bool:

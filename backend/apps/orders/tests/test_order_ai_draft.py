@@ -438,6 +438,23 @@ def test_draft_replaces_pending_line_inside_order_message(telegram, later):
     assert later.call_count == 2  # своё сворачивание и у строки «Готовлю…», и у черновика
 
 
+def test_draft_gets_email_button_with_exactly_shown_client_text(telegram, settings):
+    settings.ORDER_CHAT_EMAIL_ENABLED = True
+    order = _order([_medicine("CIPRALEX 10 mg tablet").base_product])
+
+    assert _deliver(order, _press_and_get_token(order), _submit("Здравствуйте! Цена 300 TRY."))
+
+    ready = _edits(telegram)[1]
+    (data,) = [
+        button["callback_data"] for row in ready["reply_markup"]["inline_keyboard"] for button in row
+        if button["text"] == "✉️ Отправить на почту"
+    ]
+    saved = cache.get(f"order_chat_email:{data.rsplit(':', 1)[1]}")
+    shown = ready["entities"][-1]  # блок «pre» — текст клиенту
+    raw = ready["text"].encode("utf-16-le")[shown["offset"] * 2:(shown["offset"] + shown["length"]) * 2]
+    assert saved["text"] == raw.decode("utf-16-le") and saved["title"] == "Черновик ИИ"
+
+
 def test_analogs_fit_into_the_same_block(telegram):
     original = _medicine("CIPRALEX 10 mg tablet", price="300.00", available=False)
     _medicine("ESCITOLAM 10 mg tablet", price="200.00")

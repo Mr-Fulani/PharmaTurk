@@ -666,7 +666,8 @@ class OrderAdmin(admin.ModelAdmin):
     search_fields = ('number', 'user__email', 'contact_name', 'contact_phone', 'promo_code__code')
     readonly_fields = (
         'number', 'user', 'subtotal_amount', 'total_amount', 'currency', 'created_at', 'updated_at', 'receipt_link',
-        'import_restriction_banner', 'processing_history', 'contact_links', 'client_orders_link', 'locale_text',
+        'import_restriction_banner', 'processing_history', 'client_emails_history', 'contact_links',
+        'client_orders_link', 'locale_text',
         'kind', 'sourcing_details',
     )
     actions = (
@@ -680,6 +681,7 @@ class OrderAdmin(admin.ModelAdmin):
     fieldsets = (
         (_('Обработка заявки'), {'fields': (
             'processing_status', 'processing_fail_reason', 'assigned_to', 'processing_history',
+            'client_emails_history',
         )}),
         (None, {'fields': ('number', 'kind', 'import_restriction_banner', 'user', 'status')}),
         (_('Суммы'), {'fields': ('subtotal_amount', 'shipping_amount', 'discount_amount', 'total_amount', 'currency', 'promo_code')}),
@@ -1004,6 +1006,30 @@ class OrderAdmin(admin.ModelAdmin):
         return format_html(
             '<ul style="margin:0;padding-left:18px">{}</ul>',
             format_html_join('', '<li>{} — <b>{}</b>: {}</li>', rows),
+        )
+
+    @admin.display(description=_('Письма клиенту из чата заявок'))
+    def client_emails_history(self, obj):
+        if not obj or not obj.pk:
+            return '—'
+        rows = [
+            (
+                timezone.localtime(email.sent_at).strftime('%d.%m.%Y %H:%M') if email.sent_at
+                else _('отправка не подтверждена'),
+                email.sent_by or '—', email.title, email.recipient, email.text,
+            )
+            for email in obj.client_emails.all()
+        ]
+        if not rows:
+            return _('Писем не было')
+        return format_html(
+            '<ul style="margin:0;padding-left:18px">{}</ul>',
+            format_html_join(
+                '',
+                '<li>{} — <b>{}</b> (из Telegram): «{}» на {}'
+                '<details><summary>Текст письма</summary><div style="white-space:pre-wrap">{}</div></details></li>',
+                rows,
+            ),
         )
 
     def _run_processing_action(self, request, queryset, status, take=False):
