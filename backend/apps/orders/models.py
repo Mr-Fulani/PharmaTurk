@@ -1036,3 +1036,28 @@ class ClientMessageTemplate(models.Model):
 
     def __str__(self) -> str:
         return self.get_key_display()
+
+
+class OrderClientEmail(models.Model):
+    """Письмо клиенту, отправленное кнопкой «Отправить на почту» из Telegram-чата заявок.
+
+    Запись создаётся перед отправкой (метка token уникальна — второе письмо с тем же текстом не уйдёт),
+    время «Отправлено» ставится, когда почтовый сервис письмо принял. Код — apps/orders/chat_email.py.
+    """
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="client_emails", verbose_name=_("Заказ"))
+    token = models.CharField(_("Метка текста"), max_length=32, unique=True, editable=False)
+    title = models.CharField(_("Что отправили"), max_length=150)
+    recipient = models.EmailField(_("Кому"))
+    text = models.TextField(_("Текст письма"))
+    sent_by = models.CharField(_("Кто отправил (Telegram)"), max_length=150, blank=True, default="")
+    created_at = models.DateTimeField(_("Когда нажали"), auto_now_add=True)
+    sent_at = models.DateTimeField(_("Отправлено"), null=True, blank=True)
+
+    class Meta:
+        verbose_name = _("Письмо клиенту из чата заявок")
+        verbose_name_plural = _("Письма клиентам из чата заявок")
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.order_id}: {self.title}"

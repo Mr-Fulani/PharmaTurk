@@ -756,6 +756,14 @@ def prepare_order_ai_draft_task(order_id: int, chat_id, reply_to=None, requested
 
 
 @app.task
+def send_order_chat_email_task(order_id: int, token: str, chat_id, message_id, sent_by: str = "") -> bool:
+    """Письмо клиенту по кнопке «Отправить на почту» в чате заявок (apps/orders/chat_email.py). Без повторов."""
+    from .chat_email import deliver
+
+    return deliver(order_id, token, chat_id, message_id, sent_by)
+
+
+@app.task
 def collapse_order_chat_text_task(chat_id, message_id, token: str) -> bool:
     """Сворачивает текст, раскрытый в сообщении заявки, если раскрыт всё ещё он (apps/orders/chat_text.py)."""
     from .chat_text import collapse

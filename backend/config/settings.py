@@ -1156,6 +1156,9 @@ ORDER_AI_DRAFT = {
 # Тексты для менеджера в чате заявок (готовое сообщение клиенту, «Черновик ИИ») раскрываются внутри
 # сообщения заявки и сворачиваются сами через столько секунд (apps/orders/chat_text.py)
 ORDER_CHAT_INLINE_TEXT_SECONDS = env.int("ORDER_CHAT_INLINE_TEXT_SECONDS", default=600)
+# Кнопка «Отправить на почту» под раскрытым текстом: письмо клиенту после подтверждения менеджера
+# (apps/orders/chat_email.py). Выключено, пока владелец не включит: без этого кнопки нет.
+ORDER_CHAT_EMAIL_ENABLED = env.bool("ORDER_CHAT_EMAIL_ENABLED", default=False)
 
 # CoinRemitter (crypto payments)
 COINREMITTER_API_KEY = env("COINREMITTER_API_KEY", default="")

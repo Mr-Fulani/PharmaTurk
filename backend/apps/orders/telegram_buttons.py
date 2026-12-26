@@ -2,7 +2,8 @@
 
 Кнопки двигают только отметку «Обработка» (Order.processing_status) — тем же путём, что и
 админка (processing.change_processing). «Статус для клиента» не меняется, покупателю ничего
-не уходит. Нажимать и просить список может любой участник чата заявок.
+не уходит — кроме письма по кнопке «Отправить на почту» после подтверждения (chat_email.py).
+Нажимать и просить список может любой участник чата заявок.
 Описание — docs/ORDER_PROCESSING.md.
 """
 
@@ -19,7 +20,7 @@ from .client_messages import ABROAD_MARK, build_client_message
 from .contacts import contact_links, contact_message, order_item_names
 from .models import ClientMessageTemplate, Order
 from .processing import change_processing
-from . import ai_draft, chat_text
+from . import ai_draft, chat_email, chat_text
 from .tasks import _admin_url, _orders_chat_id, _tg_html_escape, _tg_length
 
 logger = logging.getLogger(__name__)
@@ -288,6 +289,8 @@ def _press(callback: dict) -> tuple[str, bool]:
         return _send_client_message(message, order, value)
     if action == "a":
         return _start_ai_draft(message, order, tg_user)
+    if action in ("e", "y", "n"):
+        return chat_email.press(message, order, action, value, _who(tg_user))
     if action == "h":
         if chat_text.hide(message, order):
             return "Текст скрыт.", False
@@ -347,14 +350,16 @@ def _send_client_message(message: dict, order, key: str) -> tuple[str, bool]:
     text, abroad = build_client_message(key, order) if key in ClientMessageTemplate.Key.values else ("", False)
     if not text:
         return "Текст этого сообщения не найден. Проверьте «Готовые сообщения клиенту» в админке.", True
+    title = str(ClientMessageTemplate.Key(key).label)
+    variant = f" (вариант: {ABROAD_MARK})" if abroad else ""
     parts = [
         ("✉️ ", None),
-        (str(ClientMessageTemplate.Key(key).label), "bold"),
-        (f"{f' (вариант: {ABROAD_MARK})' if abroad else ''} · заявка №{order.number}\n{chat_text.COPY_HINT}\n\n", None),
+        (title, "bold"),
+        (f"{variant} · заявка №{order.number}\n{chat_text.COPY_HINT}\n\n", None),
         (text, "pre"),
     ]
     chat_id, message_id = (message.get("chat") or {}).get("id"), message.get("message_id")
-    rows = _chat_rows(order, text)
+    rows = chat_email.with_button(_chat_rows(order, text), order, text, title + variant)
     if chat_text.expand(chat_id, message_id, chat_text.base_of(message), order, parts, rows):
         return f"Текст — в сообщении заявки. Свернётся сам через {chat_text.minutes_text()}", False
     if chat_text.send_separate(chat_id, message_id, order.pk, parts, rows):
