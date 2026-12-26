@@ -162,10 +162,11 @@ def collapse(chat_id, message_id, token: str) -> bool:
     return _edit(chat_id, message_id, snapshot, Order.objects.filter(pk=snapshot.get("order_id")).first())
 
 
-def collapse_with_line(chat_id, message_id, line: str) -> bool:
-    """Сворачивает раскрытый блок и оставляет в тексте заявки строку line — перед строкой «Статус».
+def collapse_with_line(chat_id, message_id, *lines: str) -> bool:
+    """Сворачивает раскрытый блок и оставляет в тексте заявки строку — перед строкой «Статус».
 
-    False — блока уже нет или со строкой сообщение не влезло (тогда блок просто свёрнут).
+    lines — варианты строки от полного к короткому: остаётся первый, с которым сообщение влезло.
+    False — блока уже нет или ни с одной строкой сообщение не влезло (тогда блок просто свёрнут).
     """
     from .tasks import _tg_length
     from .telegram_buttons import STATUS_MARK
@@ -178,8 +179,9 @@ def collapse_with_line(chat_id, message_id, line: str) -> bool:
     order = Order.objects.filter(pk=snapshot.get("order_id")).first()
     head, mark, status = snapshot["text"].partition(STATUS_MARK)
     entities = [e for e in snapshot["entities"] if e["offset"] + e["length"] <= _tg_length(head)]
-    if _edit(chat_id, message_id, {**snapshot, "text": head + line + mark + status, "entities": entities}, order):
-        return True
+    for line in lines:
+        if _edit(chat_id, message_id, {**snapshot, "text": head + line + mark + status, "entities": entities}, order):
+            return True
     _edit(chat_id, message_id, snapshot, order)
     return False
 
