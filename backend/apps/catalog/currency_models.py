@@ -53,6 +53,7 @@ class CurrencyRate(models.Model):
         ('KZT', 'Казахстанский тенге'),
         ('USD', 'Доллар США'),
         ('EUR', 'Евро'),
+        ('GBP', 'Британский фунт'),
         ('USDT', 'Tether (USDT)'),
     ]
     
@@ -312,6 +313,7 @@ class ProductPrice(models.Model):
         ('KZT', 'Казахстанский тенге'),
         ('USD', 'Доллар США'),
         ('EUR', 'Евро'),
+        ('GBP', 'Британский фунт'),
         ('USDT', 'Tether (USDT)'),
     ]
     
@@ -498,6 +500,7 @@ class ProductVariantPrice(models.Model):
         ('KZT', 'Казахстанский тенге'),
         ('USD', 'Доллар США'),
         ('EUR', 'Евро'),
+        ('GBP', 'Британский фунт'),
         ('USDT', 'Tether (USDT)'),
     ]
     
@@ -669,6 +672,7 @@ class ServicePrice(models.Model):
         ('KZT', 'Казахстанский тенге'),
         ('USD', 'Доллар США'),
         ('EUR', 'Евро'),
+        ('GBP', 'Британский фунт'),
         ('USDT', 'Tether (USDT)'),
     ]
 

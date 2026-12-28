@@ -1,10 +1,11 @@
 /** Единое отображение публичных денежных сумм без изменения их значения. */
 
-const CENT_CURRENCIES = new Set(['USD', 'EUR', 'USDT'])
+const CENT_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'USDT'])
 const CURRENCY_SYMBOLS: Record<string, string> = {
   RUB: '₽',
   USD: '$',
   EUR: '€',
+  GBP: '£',
   TRY: '₺',
   KZT: '₸',
   USDT: '₮',

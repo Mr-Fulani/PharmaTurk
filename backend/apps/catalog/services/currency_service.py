@@ -66,7 +66,7 @@ class CurrencyRateService:
         
         for currency_data in data['Valute'].values():
             code = currency_data['CharCode']
-            if code in ['USD', 'EUR', 'TRY', 'KZT']:
+            if code in ['USD', 'EUR', 'TRY', 'KZT', 'GBP']:
                 value = Decimal(str(currency_data['Value'])) / Decimal(str(currency_data['Nominal']))
                 rates[f"{code}-{base_currency}"] = value
                 rates[f"{base_currency}-{code}"] = Decimal('1') / value
@@ -105,7 +105,7 @@ class CurrencyRateService:
         base_currency = data.get('base', 'USD')
         
         for currency, rate in data['rates'].items():
-            if currency in ['RUB', 'EUR', 'TRY', 'KZT']:
+            if currency in ['RUB', 'EUR', 'TRY', 'KZT', 'GBP']:
                 rate_decimal = Decimal(str(rate))
                 rates[f"{base_currency}-{currency}"] = rate_decimal
                 rates[f"{currency}-{base_currency}"] = Decimal('1') / rate_decimal
@@ -140,7 +140,7 @@ class CurrencyRateService:
                 title = item.find('title').text
                 description = item.find('description').text
                 
-                if title in ['USD', 'EUR', 'RUB', 'TRY']:
+                if title in ['USD', 'EUR', 'RUB', 'TRY', 'GBP']:
                     rate = Decimal(str(description))
                     rates[f"{title}-{base_currency}"] = rate
                     rates[f"{base_currency}-{title}"] = Decimal('1') / rate
@@ -178,7 +178,7 @@ class CurrencyRateService:
             
             for currency in root.findall('.//Currency'):
                 code = currency.get('CurrencyCode')
-                if code in ['USD', 'EUR', 'RUB', 'KZT']:
+                if code in ['USD', 'EUR', 'RUB', 'KZT', 'GBP']:
                     forexbuying = currency.find('ForexBuying')
                     if forexbuying is not None and forexbuying.text:
                         rate = Decimal(str(forexbuying.text.replace(',', '.')))

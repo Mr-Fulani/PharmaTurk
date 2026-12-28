@@ -15,7 +15,8 @@ test('parses localized thousands without losing magnitude', () => {
   assert.equal(money.parseMoneyNumber('13 249,5 KZT'), 13249.5)
 })
 
-test('formats cents only for USD EUR and USDT', () => {
+test('formats cents only for USD EUR GBP and USDT', () => {
+  assert.equal(money.formatMoney(8.5, 'GBP', 'en'), '8.50')
   assert.equal(money.formatMoney(14, 'USD', 'en'), '14.00')
   assert.equal(money.formatMoney(14.5, 'EUR', 'en'), '14.50')
   assert.equal(money.formatMoney(14, 'USDT', 'en'), '14.00')
@@ -37,5 +38,6 @@ test('uses currency symbols for public prices', () => {
   assert.equal(money.getCurrencySymbol('TRY'), '₺')
   assert.equal(money.getCurrencySymbol('KZT'), '₸')
   assert.equal(money.getCurrencySymbol('USDT'), '₮')
-  assert.equal(money.getCurrencySymbol('GBP'), 'GBP')
+  assert.equal(money.getCurrencySymbol('GBP'), '£')
+  assert.equal(money.getCurrencySymbol('CHF'), 'CHF')
 })

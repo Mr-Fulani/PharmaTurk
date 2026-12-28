@@ -13,7 +13,7 @@ from .markup_scale import scale_floors
 
 FACTOR = DecimalField(max_digits=20, decimal_places=8)
 HUNDRED = Decimal("100")
-OTHER_CURRENCIES = ("RUB", "USD", "EUR", "KZT", "USDT")
+OTHER_CURRENCIES = ("RUB", "USD", "EUR", "KZT", "GBP", "USDT")
 
 
 def _has_field(model, name):
