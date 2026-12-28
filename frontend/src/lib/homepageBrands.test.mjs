@@ -39,7 +39,6 @@ function loadHome({ ssrFails = false, clientGet, ssrBrandDelay = 0 } = {}) {
       isVideoUrl: () => false, extractYouTubeId: () => null, resolveMediaUrl: (url) => url,
     },
     '../lib/i18n': { getLocalizedBrandName: (_, name) => name },
-    '../lib/siteMeta': { SITE_NAME: 'Mudaroba' },
     '../lib/footerSettings': { fetchFooterSettings: async () => ({}) },
     '../lib/siteAppearanceServer': { fetchSiteAppearance: async () => require('./siteAppearance.js').fallbackAppearance() },
     '../lib/api': { getSingleFlight: async (...args) => {
@@ -62,7 +61,6 @@ function loadHome({ ssrFails = false, clientGet, ssrBrandDelay = 0 } = {}) {
       name === '../lib/homepageBrands' ? require('./homepageBrands.js')
         : name === '../lib/homeFacts' ? require('./homeFacts.js')
         : name === '../lib/ogImage' ? require('./ogImage.js')
-        : name === '../lib/seoText' ? require('./seoText.js')
         : name === '../lib/siteAppearance' ? require('./siteAppearance.js')
           : () => null
     ),

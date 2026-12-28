@@ -26,8 +26,6 @@ import { getSingleFlight } from '../lib/api'
 import { selectHomepageBrands } from '../lib/homepageBrands'
 import { countBrandsWithProducts, countCatalogProducts, formatCount, roundDownToHundreds, roundDownToThousands } from '../lib/homeFacts'
 import { defaultOgImageAlt, defaultOgImagePath, INDEXABLE_ROBOTS } from '../lib/ogImage'
-import { fitTitle } from '../lib/seoText'
-import { SITE_NAME } from '../lib/siteMeta'
 import { fallbackAppearance } from '../lib/siteAppearance'
 import type { HomeBlockKey } from '../lib/siteAppearance'
 import HomeFactsBlock from '../components/HomeFactsBlock'
@@ -266,7 +264,7 @@ export default function Home({ brands: initialBrands, categories, mainBanners, a
   const ruUrl = `${siteUrl}/`
   // Главная EN живёт на /en (без слэша): /en/ отвечает 308 и не годится для hreflang
   const enUrl = `${siteUrl}/en`
-  const pageTitle = fitTitle(t('home_meta_title', 'Товары из Турции с доставкой: лекарства, БАДы, одежда, обувь | Mudaroba'), SITE_NAME)
+  const pageTitle = t('home_meta_title', 'Товары из Турции с доставкой: лекарства, БАДы, одежда, обувь | Mudaroba')
   // Числа — из тех же ответов API, что и блок «Как работает Mudaroba»; нет чисел — описание без них
   const factsProductsCount = roundDownToThousands(countCatalogProducts(categories))
   const metaBrandsCount = roundDownToHundreds(brandsCount)
