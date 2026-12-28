@@ -294,12 +294,13 @@ function BrandPageContent({
   // Превью ссылки: картинка основного раздела бренда (1200×630), иначе — общая картинка сайта
   const ogImageUrl = `${siteUrl}${categoryOgImagePath(brandData.primaryCategorySlug, router.locale) || defaultOgImagePath(router.locale)}`
   const titleCategories = brandTitleCategories(categories, router.locale, t('brand_title_medicines', 'лекарства'))
-  // Номер страницы и « | Mudaroba» не режутся: иначе у ?page=N title совпал бы с первой страницей
-  const metaTitleSuffix = `${pageLabel} | Mudaroba`
-  const metaTitle = `${limitTitle(t('brand_meta_title', '{{brand}} из Турции{{categories}}', {
+  // Номер страницы не режется: иначе у ?page=N title совпал бы с первой страницей.
+  // « | Mudaroba» — только если всё вместе не длиннее 70 символов (DEVELOPMENT_RULES §1.10)
+  const brandTitle = `${limitTitle(t('brand_meta_title', '{{brand}} из Турции{{categories}}', {
     brand: localizedBrandName,
     categories: titleCategories ? `: ${titleCategories}` : '',
-  }), 80 - metaTitleSuffix.length)}${metaTitleSuffix}`
+  }), 70 - pageLabel.length)}${pageLabel}`
+  const metaTitle = `${brandTitle} | Mudaroba`.length <= 70 ? `${brandTitle} | Mudaroba` : brandTitle
   // Описания брендов короткие («Немецкий спортивный бренд.») — дополняем категориями и доставкой
   const brandCategoryNames = [...categories]
     .sort((a, b) => (b.product_count || 0) - (a.product_count || 0))

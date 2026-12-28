@@ -17,11 +17,11 @@ import {
 import { formatPrice } from '../../lib/price'
 import { defaultCurrencyForLocale } from '../../lib/requestCurrency'
 import { limitTitle } from '../../lib/seoText'
-import { SITE_NAME, SITE_URL } from '../../lib/siteMeta'
+import { SITE_URL } from '../../lib/siteMeta'
 import { getInternalApiUrl } from '../../lib/urls'
 
-// SEO.tsx дописывает « | Mudaroba»: вместе title не длиннее 80 символов (DEVELOPMENT_RULES §1.10)
-const META_TITLE_MAX = 80 - ` | ${SITE_NAME}`.length
+// Предел title (DEVELOPMENT_RULES §1.10); « | Mudaroba» SEO.tsx дописывает, только если влезает
+const META_TITLE_MAX = 70
 const META_DESCRIPTION_MAX = 200
 
 interface DrugGroupPageProps {

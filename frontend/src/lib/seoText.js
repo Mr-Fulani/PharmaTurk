@@ -29,6 +29,19 @@ export function limitTitle(title, maxLength) {
   return `${truncateAtWord(head, maxLength - suffix.length)}${suffix}`
 }
 
+const escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * Title не длиннее max (70 — предел Bing, DEVELOPMENT_RULES §1.10): если не помещается,
+ * первым убирается хвост с названием сайта (« | Mudaroba», « — Mudaroba»),
+ * и только потом текст режется по границе слова.
+ */
+export function fitTitle(title, siteName, max = 70) {
+  const clean = String(title || '').replace(/\s+/g, ' ').trim()
+  if (clean.length <= max) return clean
+  return limitTitle(clean.replace(new RegExp(`\\s[|–—-]\\s${escapeRegExp(siteName)}$`, 'i'), ''), max)
+}
+
 // Хвостовые служебные слова, на которых нельзя обрывать укороченное описание
 const DANGLING_WORDS = new Set(['и', 'в', 'во', 'на', 'с', 'со', 'для', 'из', 'от', 'до', 'по', 'к', 'о', 'об', 'у', 'за', 'без', 'and', 'for', 'with', 'of', 'the', 'a', 'an', 'in', 'on', 'to', 'from', 'by'])
 
@@ -42,22 +55,22 @@ const isDanglingWord = (word) =>
 /**
  * Единый title карточки товара (ТЗ «SEO и видимость в ИИ-поиске», задача 6):
  * «… из Турции | Mudaroba» / «… from Turkey | Mudaroba».
- * - title с названием сайта не меняется (шаблон «Название | Категория | Mudaroba»);
+ * - title с названием сайта (шаблон «Название | Категория | Mudaroba») — только предел длины (fitTitle);
  * - «из Турции» не дописывается, если Турция уже упомянута;
- * - слова из title не убираются, пока всё укладывается в max (80, DEVELOPMENT_RULES §1.10):
- *   у большинства карточек уже «— купить с доставкой из Турции», и срезать их до ~65 символов
- *   значило бы терять запросы; длиннее — укорачивается описательная часть после « - » / « — »,
- *   а не название, затем title без «из Турции», и только потом limitTitle.
+ * - всё вместе не длиннее max (70, DEVELOPMENT_RULES §1.10); не помещается — первым убирается
+ *   название сайта (решение владельца 28.12.2026), «из Турции» остаётся, пока влезает;
+ * - дальше укорачивается описательная часть после « - » / « — », а не название,
+ *   затем title без «из Турции», и только потом limitTitle.
  */
-export function withProductTitleSuffix(title, { fromTurkey, siteName, max = 80 }) {
+export function withProductTitleSuffix(title, { fromTurkey, siteName, max = 70 }) {
   const clean = String(title || '').replace(/\s+/g, ' ').trim()
   if (!clean) return clean
   // Шаблон «Название | Категория | Mudaroba» и title из API с названием сайта — только предел длины
-  if (clean.toLowerCase().includes(String(siteName).toLowerCase())) return limitTitle(clean, max)
+  if (clean.toLowerCase().includes(String(siteName).toLowerCase())) return fitTitle(clean, siteName, max)
   const brand = `${TITLE_SEPARATOR}${siteName}`
   const build = (text, withTurkey = true) =>
-    `${text}${withTurkey && !MENTIONS_TURKEY.test(text) ? ` ${fromTurkey}` : ''}${brand}`
-  if (build(clean).length <= max) return build(clean)
+    `${text}${withTurkey && !MENTIONS_TURKEY.test(text) ? ` ${fromTurkey}` : ''}`
+  if (build(clean).length <= max) return fitTitle(`${build(clean)}${brand}`, siteName, max)
 
   const parts = clean.match(/^(.+?)(\s[-–—]\s)(.+)$/)
   if (parts) {
@@ -68,11 +81,11 @@ export function withProductTitleSuffix(title, { fromTurkey, siteName, max = 80 }
       while (words.length > 0 && isDanglingWord(words[words.length - 1])) words.pop()
       // Одно оставшееся слово («Stylish», «купить») смысла не несёт — описание убираем целиком
       const shortened = words.length > 1 ? `${name}${separator}${words.join(' ').replace(/[\s,;:]+$/, '')}` : name
-      if (build(shortened).length <= max) return build(shortened)
+      if (build(shortened).length <= max) return fitTitle(`${build(shortened)}${brand}`, siteName, max)
     }
   }
-  if (build(clean, false).length <= max) return build(clean, false)
-  return `${limitTitle(clean, max - brand.length)}${brand}`
+  if (build(clean, false).length <= max) return fitTitle(`${build(clean, false)}${brand}`, siteName, max)
+  return limitTitle(clean, max)
 }
 
 /** Короткое описание (< minLength) дополняет шаблонной фразой отдельным предложением. */

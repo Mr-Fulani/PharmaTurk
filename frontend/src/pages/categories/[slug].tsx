@@ -33,7 +33,7 @@ import {
   isCatalogPageOutOfRange,
   selectExactCategory,
 } from '../../lib/categoryRouting'
-import { buildCategoryDescription, truncateAtWord } from '../../lib/seoText'
+import { buildCategoryDescription, fitTitle, truncateAtWord } from '../../lib/seoText'
 import { GetServerSideProps } from 'next'
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import axios, { type AxiosRequestConfig } from 'axios'
@@ -1637,18 +1637,19 @@ export default function CategoryPage({
   // SEO посадочной страницы из API (по языку) важнее шаблона; мета категории
   // в БД есть только на русском, поэтому на EN и у подборок — шаблон.
   const ogTitle = useMemo(() => {
-    if (landingSeo?.meta_title) return landingSeo.meta_title
-    if (!isDefaultLocale || collection) return `${pageName} — ${SITE_NAME}`.trim()
-    return (currentCategory?.og_title || currentCategory?.meta_title || `${titleText} — ${SITE_NAME}`).trim()
+    if (landingSeo?.meta_title) return fitTitle(landingSeo.meta_title, SITE_NAME)
+    if (!isDefaultLocale || collection) return fitTitle(`${pageName} — ${SITE_NAME}`, SITE_NAME)
+    return fitTitle(currentCategory?.og_title || currentCategory?.meta_title || `${titleText} — ${SITE_NAME}`, SITE_NAME)
   }, [currentCategory, titleText, pageName, isDefaultLocale, collection, landingSeo])
 
   const metaTitle = useMemo(() => {
     const baseTitle = landingSeo?.meta_title || (!isDefaultLocale || collection
       ? `${pageName} — ${SITE_NAME}`.trim()
       : (currentCategory?.meta_title || currentCategory?.og_title || `${titleText} — ${SITE_NAME}`).trim())
-    if (currentPage <= 1 || catalogSeo.hasFilters) return baseTitle
-    const pageLabel = router.locale === 'en' ? `Page ${currentPage}` : `Страница ${currentPage}`
-    return `${baseTitle} — ${pageLabel}`
+    // Не длиннее 70 символов (DEVELOPMENT_RULES §1.10); номер страницы не режется
+    if (currentPage <= 1 || catalogSeo.hasFilters) return fitTitle(baseTitle, SITE_NAME)
+    const pageLabel = router.locale === 'en' ? ` — Page ${currentPage}` : ` — Страница ${currentPage}`
+    return `${fitTitle(baseTitle, SITE_NAME, 70 - pageLabel.length)}${pageLabel}`
   }, [currentCategory, titleText, pageName, isDefaultLocale, collection, landingSeo, currentPage, catalogSeo.hasFilters, router.locale])
 
   // Услуга — не товар: без «с доставкой», счётчик «N услуг», свой хвост и подписи.

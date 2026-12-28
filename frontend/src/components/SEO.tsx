@@ -1,13 +1,14 @@
 import Head from 'next/head'
 import { useRouter } from 'next/router'
 import { safeJsonLd } from '../lib/sanitizeHtml'
+import { fitTitle } from '../lib/seoText'
 import { defaultOgImageAlt, defaultOgImagePath, INDEXABLE_ROBOTS } from '../lib/ogImage'
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://mudaroba.com').replace(/\/$/, '')
 const SITE_NAME = process.env.NEXT_PUBLIC_SITE_NAME || 'Mudaroba'
 
 export interface SEOProps {
-  /** Заголовок страницы (без суффикса — суффикс добавляется автоматически) */
+  /** Заголовок страницы (без суффикса — суффикс добавляется автоматически, если всё вместе ≤ 70 символов) */
   title: string
   /** Meta description */
   description: string
@@ -66,7 +67,7 @@ export default function SEO({
   const enUrl = `${SITE_URL}/en${pathPart}`
 
   // Разделитель « | » — как у главной, категорий и товаров (ТЗ SEO и ИИ-поиск, задача 6)
-  const fullTitle = `${title} | ${SITE_NAME}`
+  const fullTitle = fitTitle(`${title} | ${SITE_NAME}`, SITE_NAME)
   const ogImageUrl = ogImage || `${SITE_URL}${defaultOgImagePath(locale)}`
   const ogImageAltText = ogImageAlt || (ogImage ? fullTitle : defaultOgImageAlt(locale))
 
