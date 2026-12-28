@@ -66,8 +66,8 @@ def test_receipt_header_shows_site_seal_logo():
 def test_long_amounts_do_not_break_inside_number():
     html = render_receipt_html(None, PAYLOAD)
 
-    assert '<span\n                        style="white-space:nowrap;">1 234 567.00</span> RUB' in html
-    assert '<span\n                        style="white-space:nowrap;">14 814 804.00</span> RUB' in html
+    assert '<span\nstyle="white-space:nowrap;">1 234 567.00</span> RUB' in html
+    assert '<span\nstyle="white-space:nowrap;">14 814 804.00</span> RUB' in html
     assert html.count("white-space:nowrap") == 5  # два числа позиции и три строки итогов (скидки нет)
 
 

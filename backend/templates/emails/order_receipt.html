@@ -1,4 +1,8 @@
-{# Order receipt email template — supports ru/en via 'labels' dict and 'receipt' payload #}
+{# Чек заказа: письмо, PDF и страница чека. Языки ru/en — словарь labels, данные — receipt. #}
+{# print_styles=True — PDF (WeasyPrint) и страница чека: добавляются правила печати. В письме их нет: #}
+{# почтовые программы, отвечающие простым текстом, показывают содержимое style в цитате. #}
+{# Комментарии — только такие (шаблонизатора): HTML- и CSS-комментарии попадают в письмо. #}
+{# Пустые строки и отступы убирает render_receipt_html. Между «Выдан» и «Заказ создан» — символы U+00A0. #}
 <!DOCTYPE html>
 <html lang="{{lang|default:'ru'}}">
 
@@ -6,7 +10,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{labels.title}} {{receipt.number}}</title>
-  <style>
+  {# Телефон: суммы мельче, чтобы длинные числа помещались рядом с названием #}
+  <style>{% if print_styles %}
     @page {
       size: A4 portrait;
       margin: 12mm;
@@ -26,9 +31,8 @@
     .print-spacer {
       display: none;
     }
-
-    /* PDF (WeasyPrint) не читает width/valign/align из атрибутов: без этих правил
-       таблицы сжимаются, разделители становятся точками, а блоки стоят неровно. */
+{# PDF (WeasyPrint) не читает width/valign/align из атрибутов: без этих правил #}
+{# таблицы сжимаются, разделители становятся точками, а блоки стоят неровно. #}
     table[width="100%"] { width: 100%; }
     td[width="48%"] { width: 48%; }
     td[width="4%"] { width: 4%; }
@@ -37,13 +41,6 @@
     td[valign="top"] { vertical-align: top; }
     td[align="right"] { text-align: right; }
     td[align="right"] > img { margin-left: auto; }
-
-    /* Телефон: суммы мельче, чтобы длинные числа помещались рядом с названием */
-    @media only screen and (max-width: 480px) {
-      .receipt-amount {
-        font-size: 12px !important;
-      }
-    }
 
     @media print {
       html,
@@ -79,7 +76,7 @@
         height: 100%;
       }
     }
-  </style>
+  {% endif %}@media only screen and (max-width:480px){.receipt-amount{font-size:12px !important}}</style>
 </head>
 
 <body style="margin:0;padding:0;background-color:#f0f2f8;font-family:'Segoe UI',Arial,sans-serif;">
@@ -88,7 +85,7 @@
       <td align="center">
         <table width="600" cellpadding="0" cellspacing="0" class="receipt-container" style="max-width:600px;width:100%;">
 
-          <!-- HEADER BANNER -->
+          {# Шапка #}
           <tr>
             <td
               bgcolor="#0c1628" style="border-radius:20px 20px 0 0;overflow:hidden;background-color:#0c1628;background-image:linear-gradient(135deg,#0c1628 0%,#1a2a4a 60%,#0c2340 100%);padding:0;">
@@ -98,12 +95,11 @@
                     <table width="100%" cellpadding="0" cellspacing="0">
                       <tr>
                         <td>
-                          <div style="font-size:28px;font-weight:700;color:#ffffff;letter-spacing:-0.5px;">Mudaroba
-                          </div>
+                          <div style="font-size:28px;font-weight:700;color:#ffffff;letter-spacing:-0.5px;">Mudaroba</div>
                           <div style="font-size:13px;color:#a0b4cc;margin-top:4px;letter-spacing:0.5px;">{{labels.title}} {{receipt.meta.receipt_number|default:receipt.number}}</div>
                         </td>
                         <td align="right" style="padding-left:16px;">
-                          <!-- Логотип сайта — печать (docs/images/logo-seal): PNG, почта вырезает SVG -->
+                          {# Логотип сайта — печать (docs/images/logo-seal): PNG, почта вырезает SVG #}
                           <img src="{{images.logo}}" width="56" height="56" alt="Mudaroba"
                             style="display:block;width:56px;height:56px;border:0;" />
                         </td>
@@ -111,7 +107,7 @@
                     </table>
                   </td>
                 </tr>
-                <!-- Thin gold divider -->
+                {# Золотая полоса #}
                 <tr>
                   <td bgcolor="#c9a84c" style="height:3px;background-color:#c9a84c;background-image:linear-gradient(90deg,#c9a84c,#f5d485,#c9a84c);"></td>
                 </tr>
@@ -119,32 +115,28 @@
             </td>
           </tr>
 
-          <!-- MAIN CONTENT -->
+          {# Основная часть #}
           <tr>
             <td style="background:#ffffff;padding:16px 24px;">
 
-              <!-- Order title + meta -->
-              <table width="100%" cellpadding="0" cellspacing="0">
-                <tr>
-                  <td>
-                    <h1 style="margin:0 0 6px;font-size:22px;font-weight:700;color:#14142b;">{{labels.title}} <span
-                        style="color:#5a4fcf;">{{receipt.meta.receipt_number|default:receipt.number}}</span></h1>
-                    <p style="margin:0;color:#6e7191;font-size:13px;">
-                      {{labels.issued}}: <strong>{{receipt.meta.issued_at|date:"d.m.Y H:i"}}</strong> &nbsp;·&nbsp;
-                      {{labels.created}}: <strong>{{receipt.meta.created_at|date:"d.m.Y H:i"}}</strong>
-                    </p>
-                  </td>
-                </tr>
-              </table>
+              {# Номер чека и даты. Таблицы-обёртки (здесь и в подвале) — только для PDF и страницы чека: #}
+              {# WeasyPrint добавляет каждой таблице свои отступы, без обёрток вид PDF сдвинулся бы. #}
+              {% if print_styles %}<table width="100%" cellpadding="0" cellspacing="0"><tr><td>{% endif %}
+              <h1 style="margin:0 0 6px;font-size:22px;font-weight:700;color:#14142b;">{{labels.title}} <span
+                  style="color:#5a4fcf;">{{receipt.meta.receipt_number|default:receipt.number}}</span></h1>
+              <p style="margin:0;color:#6e7191;font-size:13px;">
+                {{labels.issued}}: <strong>{{receipt.meta.issued_at|date:"d.m.Y H:i"}}</strong>  ·  {{labels.created}}: <strong>{{receipt.meta.created_at|date:"d.m.Y H:i"}}</strong>
+              </p>
+              {% if print_styles %}</td></tr></table>{% endif %}
 
-              <!-- Divider -->
+              {# Разделитель #}
               <table width="100%" cellpadding="0" cellspacing="0" style="margin:10px 0;">
                 <tr>
                   <td style="height:1px;background:#efeff7;"></td>
                 </tr>
               </table>
 
-              <!-- Buyer & Seller cards -->
+              {# Покупатель и продавец #}
               <table width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td width="48%" valign="top" style="padding-right:8px;">
@@ -173,14 +165,14 @@
                 </tr>
               </table>
 
-              <!-- Divider -->
+              {# Разделитель #}
               <table width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0 8px;">
                 <tr>
                   <td style="height:1px;background:#efeff7;"></td>
                 </tr>
               </table>
 
-              <!-- Items table -->
+              {# Товары #}
               <table width="100%" cellpadding="0" cellspacing="0" style="width:100%;">
                 <thead>
                   <tr style="color:#8888aa;font-size:11px;text-transform:uppercase;letter-spacing:0.08em;">
@@ -196,7 +188,7 @@
                     <td style="padding:6px 0;font-weight:600;color:#2f2e57;font-size:14px;">{{item.product_name}}
                     </td>
                     <td style="padding:6px 0;color:#6e7191;font-size:14px;text-align:center;">{{item.quantity}}</td>
-                    <!-- Число не рвётся (nowrap), валюта при нехватке места уходит строкой ниже -->
+                    {# Число не рвётся (nowrap), валюта при нехватке места уходит строкой ниже #}
                     <td valign="top" class="receipt-amount" style="padding:6px 0 6px 8px;color:#6e7191;font-size:14px;text-align:right;">{%if item.price_on_request%}{{labels.on_request}}{%else%}<span
                         style="white-space:nowrap;">{{item.price}}</span> {{item.currency}}{%endif%}</td>
                     <td valign="top" class="receipt-amount" style="padding:6px 0 6px 8px;font-weight:700;color:#2f2e57;font-size:14px;text-align:right;">
@@ -207,14 +199,14 @@
                 </tbody>
               </table>
 
-              <!-- Divider -->
+              {# Разделитель #}
               <table width="100%" cellpadding="0" cellspacing="0" style="margin:10px 0 8px;">
                 <tr>
                   <td style="height:1px;background:#efeff7;"></td>
                 </tr>
               </table>
 
-              <!-- Shipping & Payment -->
+              {# Доставка и оплата #}
               <table width="100%" cellpadding="0" cellspacing="0" class="avoid-break">
                 <tr>
                   <td width="48%" valign="top" style="padding-right:8px;">
@@ -243,7 +235,7 @@
                 </tr>
               </table>
 
-              <!-- Totals -->
+              {# Итоги #}
               <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:12px;width:100%;" class="avoid-break">
                 <tr>
                   <td style="padding:4px 0;color:#6e7191;font-size:14px;">{{labels.items_total}}</td>
@@ -275,53 +267,46 @@
             </td>
           </tr>
 
+          {% if print_styles %}
           <tr class="print-spacer">
             <td></td>
           </tr>
+          {% endif %}
 
-          <!-- SOCIAL + FOOTER -->
+          {# Соцсети и подвал. Иконки — PNG с кругом внутри картинки: почта вырезает SVG #}
           <tr class="avoid-break">
-            <td
+            <td align="center"
               bgcolor="#0c1628" style="background-color:#0c1628;background-image:linear-gradient(135deg,#0c1628,#1a2a4a);border-radius:0 0 20px 20px;padding:16px 24px;">
-              <table width="100%" cellpadding="0" cellspacing="0">
+              {% if print_styles %}<table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">{% endif %}
+              <table cellpadding="0" cellspacing="0" style="margin-bottom:12px;">
                 <tr>
-                  <td align="center">
-                    <!-- Social icons: PNG с кругом внутри картинки — почта вырезает SVG -->
-                    <table cellpadding="0" cellspacing="0" style="margin-bottom:12px;">
-                      <tr>
-                        <!-- Telegram -->
-                        <td style="padding:0 6px;">
-                          <a href="{{receipt.seller.telegram_url|default:'https://t.me/mudaroba'}}" target="_blank"
-                            style="display:inline-block;text-decoration:none;" title="Telegram"><img
-                              src="{{images.telegram}}" width="40" height="40" alt="Telegram"
-                              style="display:block;width:40px;height:40px;border:0;" /></a>
-                        </td>
-                        <!-- WhatsApp -->
-                        <td style="padding:0 6px;">
-                          <a href="{{receipt.seller.whatsapp_url|default:'#'}}" target="_blank"
-                            style="display:inline-block;text-decoration:none;" title="WhatsApp"><img
-                              src="{{images.whatsapp}}" width="40" height="40" alt="WhatsApp"
-                              style="display:block;width:40px;height:40px;border:0;" /></a>
-                        </td>
-                        <!-- Instagram -->
-                        <td style="padding:0 6px;">
-                          <a href="{{receipt.seller.instagram_url|default:'#'}}" target="_blank"
-                            style="display:inline-block;text-decoration:none;" title="Instagram"><img
-                              src="{{images.instagram}}" width="40" height="40" alt="Instagram"
-                              style="display:block;width:40px;height:40px;border:0;" /></a>
-                        </td>
-                      </tr>
-                    </table>
-                    <!-- Footer text -->
-                    <p style="margin:0 0 6px;color:#c9a84c;font-size:13px;font-weight:600;">Mudaroba</p>
-                    <p style="margin:0;color:#6688aa;font-size:12px;line-height:1.6;">
-                      {{labels.footer}} <a href="mailto:{{receipt.seller.email}}"
-                        style="color:#8899cc;text-decoration:none;">{{receipt.seller.email}}</a>
-                    </p>
-                    <p style="margin:8px 0 0;color:#6688aa;font-size:12px;">{{labels.thanks}}</p>
+                  <td style="padding:0 6px;">
+                    <a href="{{receipt.seller.telegram_url|default:'https://t.me/mudaroba'}}" target="_blank"
+                      style="display:inline-block;text-decoration:none;" title="Telegram"><img
+                        src="{{images.telegram}}" width="40" height="40" alt="Telegram"
+                        style="display:block;width:40px;height:40px;border:0;" /></a>
+                  </td>
+                  <td style="padding:0 6px;">
+                    <a href="{{receipt.seller.whatsapp_url|default:'#'}}" target="_blank"
+                      style="display:inline-block;text-decoration:none;" title="WhatsApp"><img
+                        src="{{images.whatsapp}}" width="40" height="40" alt="WhatsApp"
+                        style="display:block;width:40px;height:40px;border:0;" /></a>
+                  </td>
+                  <td style="padding:0 6px;">
+                    <a href="{{receipt.seller.instagram_url|default:'#'}}" target="_blank"
+                      style="display:inline-block;text-decoration:none;" title="Instagram"><img
+                        src="{{images.instagram}}" width="40" height="40" alt="Instagram"
+                        style="display:block;width:40px;height:40px;border:0;" /></a>
                   </td>
                 </tr>
               </table>
+              <p style="margin:0 0 6px;color:#c9a84c;font-size:13px;font-weight:600;">Mudaroba</p>
+              <p style="margin:0;color:#6688aa;font-size:12px;line-height:1.6;">
+                {{labels.footer}} <a href="mailto:{{receipt.seller.email}}"
+                  style="color:#8899cc;text-decoration:none;">{{receipt.seller.email}}</a>
+              </p>
+              <p style="margin:8px 0 0;color:#6688aa;font-size:12px;">{{labels.thanks}}</p>
+              {% if print_styles %}</td></tr></table>{% endif %}
             </td>
           </tr>
 

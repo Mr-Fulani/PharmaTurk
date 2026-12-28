@@ -91,7 +91,7 @@ def test_receipt_generates_real_pdf_with_external_resources_blocked(locale):
         _, pdf = generate_and_save_receipt(order, locale=locale)
 
     assert pdf is not None and pdf.startswith(b"%PDF-")
-    render.assert_called_once_with(order, locale=locale)
+    render.assert_called_once_with(order, locale=locale, print_styles=True)
     assert "https://example.com/tracker.png" in blocked_urls
     client.return_value.put_object.assert_called_once()
     assert client.return_value.put_object.call_args.kwargs["Body"] == pdf
