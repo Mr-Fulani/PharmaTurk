@@ -1,0 +1,35 @@
+{# Текстовая часть письма с чеком (text/plain): её показывают и цитируют почтовые программы без HTML. #}
+{# Экранирование выключено намеренно: это не HTML, с ним «&» в названии товара вышло бы как «&amp;». #}
+{# Переносы строк значимы: необязательная строка начинается с переноса внутри своего if. #}
+{% autoescape off %}Mudaroba
+{{labels.title}} {{receipt.meta.receipt_number|default:receipt.number}}
+{{labels.issued}}: {{receipt.meta.issued_at|date:"d.m.Y H:i"}}
+{{labels.created}}: {{receipt.meta.created_at|date:"d.m.Y H:i"}}
+
+{{labels.customer}}: {{receipt.customer.name}}
+{{receipt.customer.phone}}{%if receipt.customer.email%}
+{{receipt.customer.email}}{%endif%}
+
+{{labels.seller}}: {{receipt.seller.name}}
+{{receipt.seller.email}}{%if receipt.seller.phone%}
+{{receipt.seller.phone}}{%endif%}
+
+{%for item in receipt.items%}{{forloop.counter}}. {{item.product_name}}
+   {{labels.qty}}: {{item.quantity}}, {{labels.price}}: {%if item.price_on_request%}{{labels.on_request}}{%else%}{{item.price}} {{item.currency}}{%endif%}, {{labels.total_col}}: {%if item.price_on_request%}{{labels.on_request}}{%else%}{{item.total}} {{item.currency}}{%endif%}
+{%endfor%}
+{{labels.shipping}}: {{receipt.shipping.method}}{%if receipt.shipping.address%}
+{{receipt.shipping.address}}{%endif%}
+{{labels.payment}}: {{receipt.payment.method}}
+{{labels.status}}: {{receipt.payment.status}}
+
+{{labels.items_total}}: {{receipt.totals.items}} {{receipt.totals.currency}}
+{{labels.shipping}}: {{receipt.totals.shipping}} {{receipt.totals.currency}}{%if receipt.totals.discount and receipt.totals.discount != "0.00"%}
+{{labels.discount}}: -{{receipt.totals.discount}} {{receipt.totals.currency}}{%endif%}
+{{labels.total}}: {{receipt.totals.total}} {{receipt.totals.currency}}
+
+{{labels.footer}} {{receipt.seller.email}}{%if receipt.seller.telegram_url%}
+Telegram: {{receipt.seller.telegram_url}}{%endif%}{%if receipt.seller.whatsapp_url%}
+WhatsApp: {{receipt.seller.whatsapp_url}}{%endif%}{%if receipt.seller.instagram_url%}
+Instagram: {{receipt.seller.instagram_url}}{%endif%}
+{{labels.thanks}}
+{% endautoescape %}

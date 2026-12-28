@@ -1745,7 +1745,7 @@ class OrderViewSet(viewsets.ViewSet):
                 locale = 'ru'
             # Названия позиций — на языке страницы чека (перевод из записи раздела)
             receipt = build_order_receipt_payload(order, locale=locale)
-            html = render_receipt_html(order, receipt, locale=locale)
+            html = render_receipt_html(order, receipt, locale=locale, print_styles=True)
             return HttpResponse(html)
         serializer = OrderReceiptSerializer(build_order_receipt_payload(order))
         return Response(serializer.data)

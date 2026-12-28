@@ -35,7 +35,7 @@ def test_russian_receipt_and_missing_translation_keep_order_name():
 
 
 def test_header_shows_receipt_number_and_pdf_layout_rules():
-    html = render_receipt_html(None, PAYLOAD)
+    html = render_receipt_html(None, PAYLOAD, print_styles=True)
 
     assert 'letter-spacing:0.5px;">Чек заказа № R-1</div>' in html
     # WeasyPrint не читает width/valign из атрибутов — ширина и выравнивание дублируются стилями

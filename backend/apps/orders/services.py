@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 from decimal import Decimal
 from typing import Any, Dict, List
 
@@ -361,21 +362,45 @@ def get_receipt_filename(order: Order) -> str:
     return f"receipt_{date_str}_{order.number}_{safe_name}.pdf"
 
 
-def render_receipt_html(
-    order: Order, receipt: Dict[str, Any] | None = None, locale: str = "ru"
-) -> str:
-    """Рендерит HTML-версию чека на указанном языке."""
+def _receipt_context(
+    order: Order | None, receipt: Dict[str, Any] | None, locale: str
+) -> Dict[str, Any]:
     loc = "en" if (locale or "").strip().lower() == "en" else "ru"
-    payload = receipt or build_order_receipt_payload(order, locale=loc)
-    labels = RECEIPT_LABELS.get(loc, RECEIPT_LABELS["ru"])
-    context = {
+    return {
         "order": order,
-        "receipt": payload,
-        "labels": labels,
+        "receipt": receipt or build_order_receipt_payload(order, locale=loc),
+        "labels": RECEIPT_LABELS.get(loc, RECEIPT_LABELS["ru"]),
         "lang": loc,
         "images": receipt_image_urls(),
     }
-    return render_to_string("emails/order_receipt.html", context)
+
+
+def render_receipt_html(
+    order: Order,
+    receipt: Dict[str, Any] | None = None,
+    locale: str = "ru",
+    print_styles: bool = False,
+) -> str:
+    """Рендерит HTML-версию чека на указанном языке.
+
+    print_styles=True — для PDF и страницы чека: правила печати и WeasyPrint. В письме их нет:
+    программа, отвечающая простым текстом, показала бы их клиенту в цитате.
+    """
+    context = _receipt_context(order, receipt, locale)
+    context["print_styles"] = print_styles
+    html = render_to_string("emails/order_receipt.html", context)
+    # Без пустых строк и отступов: их показывают программы, переводящие письмо в текст.
+    # Строки остаются короткими — предел почты 998 знаков.
+    return "\n".join(line.strip() for line in html.splitlines() if line.strip()) + "\n"
+
+
+def render_receipt_text(
+    order: Order, receipt: Dict[str, Any] | None = None, locale: str = "ru"
+) -> str:
+    """Текстовая часть письма с чеком (text/plain) из своего шаблона, а не из HTML."""
+    text = render_to_string("emails/order_receipt.txt", _receipt_context(order, receipt, locale))
+    lines = [line.rstrip() for line in text.replace("\xa0", " ").strip().splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)) + "\n"
 
 
 RECEIPT_IMAGES = ("logo", "telegram", "whatsapp", "instagram")
@@ -432,7 +457,7 @@ def generate_and_save_receipt(order: Order, locale: str = "ru") -> tuple[str | N
     try:
         if not settings.R2_CONFIG.get("endpoint_url") or not settings.R2_CONFIG.get("bucket_name"):
             return None, None
-        html_string = render_receipt_html(order, locale=locale)
+        html_string = render_receipt_html(order, locale=locale, print_styles=True)
         from weasyprint import HTML  # lazy import — требует системных библиотек Pango/Cairo
         from weasyprint.urls import URLFetcher, URLFetcherResponse
 

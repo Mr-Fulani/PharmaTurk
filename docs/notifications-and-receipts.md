@@ -35,7 +35,8 @@
 Задача `send_order_receipt_task` находится в
 `backend/apps/orders/tasks.py` и:
 
-1. строит payload и HTML из `backend/templates/emails/order_receipt.html`;
+1. строит payload, HTML из `backend/templates/emails/order_receipt.html` и текстовую часть из
+   `backend/templates/emails/order_receipt.txt`;
 2. создаёт PDF через WeasyPrint;
 3. загружает PDF в Cloudflare R2/S3 и сохраняет `order.receipt_url`;
 4. прикладывает PDF к письму и отправляет его через настроенный Django email
@@ -46,6 +47,30 @@
 возвращает пустой результат, после чего Celery-задача уходит в retry. Рендерер
 намеренно запрещает любые внешние ресурсы; это ограничивает SSRF и сетевые
 зависания WeasyPrint. Стили чека встроены в шаблон.
+
+### Письмо: текст и HTML (с 28.12.2026)
+
+Письмо — `multipart/mixed`: внутри `multipart/alternative` (сначала `text/plain`, потом
+`text/html`) и PDF. Для Resend это поля `text`, `html` и `attachments`.
+
+- Текстовая часть — свой шаблон `order_receipt.txt` (`render_receipt_text`), а не вырезание
+  тегов из HTML. Раньше было `strip_tags(html)`: в текст попадало содержимое `<style>`
+  (`@page`, `@media print`, комментарий про WeasyPrint), буквальное `&nbsp;` и 223 пустые строки
+  из 334. Клиент, отвечавший на письмо из программы с простым текстом, цитировал это вместо чека.
+- В текстовом шаблоне экранирование выключено (`autoescape off`): это не HTML, иначе «&» в
+  названии товара вышло бы как `&amp;`. В HTML-шаблоне экранирование не трогать.
+- Один HTML-шаблон на письмо, PDF и страницу чека. Правила печати и WeasyPrint (`@page`,
+  `@media print`, `.print-spacer`, ширины по атрибутам) выводятся только при `print_styles=True`:
+  так вызывают `generate_and_save_receipt` (PDF) и страница `receipt/{number}?format=html`. В
+  письме в `<style>` одно правило — мельче суммы на экране уже 480 px; остальное в атрибутах
+  `style`.
+- Две таблицы-обёртки (номер чека с датами и подвал) тоже выводятся только при `print_styles`:
+  WeasyPrint добавляет каждой таблице свои отступы, без обёрток вид PDF сдвигается. Перед правкой
+  разметки сравнивать PDF до и после картинками.
+- В шаблонах только комментарии шаблонизатора `{# … #}`: HTML- и CSS-комментарии уходят в письмо.
+- `render_receipt_html` убирает пустые строки и отступы; строки короче почтового предела
+  998 знаков. Между «Выдан» и «Заказ создан» — символы U+00A0, а не `&nbsp;`.
+- Новое поле чека добавлять в оба шаблона; тесты — `test_receipt_email_parts.py`.
 
 Логотип сайта (печать с пальмой) и иконки Telegram, WhatsApp, Instagram — PNG
 (`backend/apps/orders/static/orders/emails/{logo,telegram,whatsapp,instagram}.png`, 2× размера
@@ -73,7 +98,7 @@
 из заявки. В русском чеке всегда название из заявки. В шапке под «Mudaroba» — номер чека.
 
 WeasyPrint по умолчанию не читает атрибуты `width`/`valign`/`align` (`presentational_hints`
-выключены), поэтому в `<style>` шаблона они продублированы правилами CSS. До 06.12.2026 их не
+выключены), поэтому в `<style>` шаблона (блок `print_styles`) они продублированы правилами CSS. До 06.12.2026 их не
 было: в PDF таблицы сжимались, разделители выходили серыми точками, золотая полоса — на
 полширины, блоки «Доставка» и «Оплата» стояли неровно. Новую ширину в атрибуте таблицы чека
 дублировать правилом там же.
@@ -344,7 +369,8 @@ SMTP/API-провайдером и Telegram:
 | `backend/apps/orders/views.py` | Создание заказа и ручные receipt API |
 | `backend/apps/payments/views.py` | Безопасная сверка CoinRemitter webhook |
 | `backend/apps/payments/tasks.py` | События подтверждения/истечения оплаты |
-| `backend/templates/emails/order_receipt.html` | HTML-шаблон письма |
+| `backend/templates/emails/order_receipt.html` | HTML-шаблон письма, PDF и страницы чека |
+| `backend/templates/emails/order_receipt.txt` | Текстовая часть письма с чеком |
 
 
 ## Сопровождение заявки

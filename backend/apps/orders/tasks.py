@@ -18,7 +18,6 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.html import strip_tags
 from django.utils.translation import gettext_lazy as _
 
 from config.celery import app
@@ -41,6 +40,7 @@ from .models import Cart, CartItem, Order
 from .services import (
     build_order_receipt_payload,
     render_receipt_html,
+    render_receipt_text,
     generate_and_save_receipt,
     get_receipt_filename,
     get_receipt_storage_key,
@@ -442,7 +442,7 @@ def send_order_receipt_task(
     loc = "en" if (locale or "").strip().lower() == "en" else "ru"
     receipt = build_order_receipt_payload(order, locale=loc)
     html_body = render_receipt_html(order, receipt, locale=loc)
-    text_body = strip_tags(html_body)
+    text_body = render_receipt_text(order, receipt, locale=loc)
 
     subject = _("Чек по заказу %(number)s") % {"number": order.number}
 
