@@ -41,6 +41,10 @@
     td[valign="top"] { vertical-align: top; }
     td[align="right"] { text-align: right; }
     td[align="right"] > img { margin-left: auto; }
+{# Подвал по центру, как в письме: align="center" WeasyPrint тоже не читает. Только подвал — #}
+{# у внешней ячейки страницы тот же атрибут, и общее правило сдвинуло бы весь текст чека. #}
+    tr.avoid-break td[align="center"] { text-align: center; }
+    tr.avoid-break td[align="center"] > table { margin-left: auto; margin-right: auto; }
 
     @media print {
       html,

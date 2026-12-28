@@ -134,7 +134,10 @@ def test_pdf_and_receipt_page_keep_print_rules():
     """Правила печати остались там, где нужны: в PDF и на странице чека."""
     html = render_receipt_html(None, RECEIPT, print_styles=True)
 
-    for rule in ("@page {", "@media print {", 'table[width="100%"] { width: 100%; }', '<tr class="print-spacer">'):
+    for rule in ("@page {", "@media print {", 'table[width="100%"] { width: 100%; }', '<tr class="print-spacer">',
+                 # Подвал PDF по центру, как в письме
+                 'tr.avoid-break td[align="center"] { text-align: center; }',
+                 'tr.avoid-break td[align="center"] > table { margin-left: auto; margin-right: auto; }'):
         assert rule in html, rule
     for forbidden in ("<!--", "/*", "WeasyPrint", "{#"):
         assert forbidden not in html, forbidden
