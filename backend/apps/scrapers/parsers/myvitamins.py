@@ -15,8 +15,9 @@ Information, Ingredients, Product Details) — то, что видит поку�
 поэтому каждая фасовка открывается своим адресом ``?variation=<номер>``.
 
 У БАДов нет вариантов: каждая фасовка и вкус — отдельная карточка
-(``external_id = myvitamins-<номер фасовки>``). Название — «товар, вкус, фасовка»: фасовка
-стоит в конце, как у остальных БАДов каталога, — так её разбирает обработка БАДов. Наборы («Bundle»), «собери свой набор»,
+(``external_id = myvitamins-<номер фасовки>``). Название — «бренд, товар, вкус, фасовка»:
+бренд в начале и фасовка в конце, как у остальных БАДов каталога, — так их разбирает
+обработка БАДов. Наборы («Bundle»), «собери свой набор»,
 подписки и товары без выбора фасовки (цифровые гиды) не загружаются — это пропуск, не ошибка.
 
 Вежливый режим: один поток, не чаще запроса в 2,5 с, честное имя робота, без прокси.
@@ -546,8 +547,12 @@ class MyvitaminsParser(BaseScraper):
         title = clean_text(str(master.get("pageTitle") or ""))
         if not title:
             raise MyvitaminsFormatError(f"у товара нет названия (pageTitle): {url}")
-        # «Multivitamin Gummies Strawberry 60gummies»: товар, вкус, фасовка в конце.
-        name = " ".join(part for part in (title, options.get("Flavour", ""), main_pack(options.get("Amount", ""))) if part)
+        brand = clean_text(str(master.get("brand") or ""))
+        # «Myvitamins Multivitamin Gummies Strawberry 60gummies»: бренд, товар, вкус, фасовка в конце.
+        # Магазин бренд в названии обычно не пишет («Collagen Capsules»), но у части товаров он уже есть.
+        lead = "" if title.lower().startswith(brand.lower()) else brand
+        parts = (lead, title, options.get("Flavour", ""), main_pack(options.get("Amount", "")))
+        name = " ".join(part for part in parts if part)
 
         ingredients = texts.get("ingredients", "")
         usage = texts.get("suggesteduse") or texts.get("directions") or ""
@@ -592,7 +597,7 @@ class MyvitaminsParser(BaseScraper):
             url=url,
             images=images,
             category=SUPPLEMENTS_ROOT,
-            brand=clean_text(str(master.get("brand") or "")),
+            brand=brand,
             external_id=f"myvitamins-{sku}",
             sku=sku,
             barcode=barcode,
