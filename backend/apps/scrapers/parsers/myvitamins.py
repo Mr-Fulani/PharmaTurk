@@ -69,6 +69,7 @@ class MyvitaminsFormatError(RuntimeError):
 
 
 SOURCE_CURRENCY = "GBP"
+SOURCE_COUNTRY = "GB"
 SUPPLEMENTS_ROOT = "supplements"
 
 _LD_JSON_RE = re.compile(
@@ -687,6 +688,8 @@ class MyvitaminsParser(BaseScraper):
                 "options": options,
                 "serving": serving,
                 "nutrition_per_serving": nutrition,
+                # Товар не из Турции: обработка БАДов не пишет в SEO «из Турции» (решение владельца).
+                "origin_country_code": SOURCE_COUNTRY,
                 "pack": options.get("Amount", ""),
                 "flavour": options.get("Flavour", ""),
                 "range": clean_text(range_match.group(1)) if range_match else "",

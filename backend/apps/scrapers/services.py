@@ -112,6 +112,9 @@ DEFAULT_ASSUMED_STOCK_QUANTITY = 1000
 SCRAPER_TASK_SEEN_TTL = 7 * 24 * 60 * 60
 # Парсер сам выбирает раздел товара (``attributes["<source>_category_slugs"]``).
 SELF_ROUTED_SOURCES = frozenset({"superstep", "intersport", "seniorah", "spx", "aloparca"})
+# Название источника хранится в ``external_data["source_name"]``: AI пишет в ``name`` перевод,
+# а шаблон названия лекарства и фасовка БАДа разбираются по оригиналу.
+SOURCE_NAME_SOURCES = frozenset({"ilacfiyati", "myvitamins"})
 # Магазины с общими кодами товаров (артикул и цвет производителя): «intersport-J1008254.855»,
 # «superstep-J1008254.855» и «spx-J1008254.855» — один и тот же мяч. На сайте остаётся более
 # дорогой (решение владельца 13.11.2026, ``store_twins``): новый не создаётся, если у соседа
@@ -4445,11 +4448,11 @@ class ScraperIntegrationService:
             existing_product.external_data.setdefault("source", scraped_product.source)
         if scraped_product.scraped_at:
             existing_product.external_data["scraped_at"] = scraped_product.scraped_at
-        if scraped_product.source == "ilacfiyati" and not is_variant_update:
+        if scraped_product.source in SOURCE_NAME_SOURCES and not is_variant_update:
             from apps.ai.services.ownership import remember_source_name
 
             # name у товара с AI-результатом переведён, а шаблон названия
-            # лекарства строится только из турецкого оригинала.
+            # лекарства и фасовка БАДа строятся только из оригинала источника.
             remember_source_name(existing_product.external_data, scraped_product.name)
         if prepared_attrs:
             if is_variant_update:
@@ -5533,8 +5536,8 @@ class ScraperIntegrationService:
                 "scraped_at": scraped_product.scraped_at,
                 "attributes": prepared_attrs,
                 "stock_quantity": scraped_product.stock_quantity,
-                # Турецкий оригинал для шаблона названия (см. _update_existing_product_impl).
-                **({"source_name": scraped_product.name} if scraped_product.source == "ilacfiyati" else {}),
+                # Оригинал источника для шаблона названия (см. _update_existing_product_impl).
+                **({"source_name": scraped_product.name} if scraped_product.source in SOURCE_NAME_SOURCES else {}),
             },
             barcode=scraped_product.barcode,
         )

@@ -375,6 +375,8 @@ def _new_values(data: dict, name: str, description: str) -> Optional[dict]:
     seo = supplement_content.build_seo(
         brand, str(data.get("brand_ru") or ""), product_text, pack,
         baby_food=bool(data.get("baby_food")), usage=supplement_content.has_usage_paragraph(description),
+        # В логах до 28.12.2026 отметки нет — все они о товарах из Турции.
+        from_turkey=data.get("from_turkey") is not False,
     )
     return {
         locale: {

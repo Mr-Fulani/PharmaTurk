@@ -196,20 +196,27 @@ def validate_new_medicine(scraped):
             raise MedicineCategoryConflict("barcode_conflict")
 
 
+# Источники, где каждый товар — БАД (у IlacFiyati БАД узнаётся по адресу карточки).
+SUPPLEMENT_SOURCES = frozenset({"myvitamins"})
+
+
 def prepare_medicine_category_mapping(session, scraped):
     """A task root outranks config defaults, but is not a forced leaf override.
 
     True — категория IlacFiyati определена здесь (лекарство под корнем или БАД
-    по прямой ссылке), остальное сопоставление категорий не нужно.
+    по прямой ссылке), остальное сопоставление категорий не нужно. Так же раскладывается
+    БАД источника из ``SUPPLEMENT_SOURCES`` (Myvitamins): раздел и вещество — по названию.
     """
     scraped.__dict__.pop("_medicine_category_root", None)
     scraped.__dict__.pop("_medicine_import_skip_reason", None)
     scraped.__dict__.pop("_medicine_price_only_reason", None)
     scraped.__dict__.pop("_medicine_media_deferred", None)
-    if str(scraped.source or "").strip().lower() != "ilacfiyati":
+    source = str(scraped.source or "").strip().lower()
+    supplement_only = source in SUPPLEMENT_SOURCES
+    if source != "ilacfiyati" and not supplement_only:
         return False
     category = session.target_category or session.scraper_config.default_category
-    if _is_supplement_url(scraped.url) and (
+    if (supplement_only or _is_supplement_url(scraped.url)) and (
         not category or (category.slug in ("medicines", "supplements") and category.parent_id is None)
     ):
         # БАД по прямой ссылке без своей категории в задаче: корень «Медицина»
@@ -225,7 +232,7 @@ def prepare_medicine_category_mapping(session, scraped):
             scraped.__dict__.pop("_category_override", None)
             # Эфирные масла и гидролаты (PHYTOIL) источник кладёт в БАДы — у нас
             # это раздел «Эфирные масла» (catalog.essential_oils).
-            oils = essential_oil_category(essential_oil_category_slug(scraped.name))
+            oils = None if supplement_only else essential_oil_category(essential_oil_category_slug(scraped.name))
             if oils is not None:
                 scraped.category = oils.slug
                 return True
@@ -239,6 +246,9 @@ def prepare_medicine_category_mapping(session, scraped):
             ).first()
             scraped.category = (leaf or subcategory or supplements).slug
             return True
+    if supplement_only:
+        # Подкатегория выбрана в задаче — её ставит общее сопоставление категорий.
+        return False
     if not category or category.slug != "medicines" or category.parent_id is not None:
         return False
     scraped.__dict__.pop("_category_override", None)
