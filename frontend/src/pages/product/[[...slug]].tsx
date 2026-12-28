@@ -56,7 +56,7 @@ import { isBaseProductType, favoriteApiProductId } from '../../lib/product'
 import { SITE_NAME } from '../../lib/siteMeta'
 import { formatPrice, parseMoneyNumber as parseNumber, parsePriceWithCurrency } from '../../lib/price'
 import { safeJsonLd, sanitizeRichHtml } from '../../lib/sanitizeHtml'
-import { limitTitle, productImageAlt, truncateAtWord, withProductTitleSuffix } from '../../lib/seoText'
+import { fitTitle, productImageAlt, truncateAtWord, withProductTitleSuffix } from '../../lib/seoText'
 import { drugGroupHeading } from '../../lib/drugGroup'
 import { useTheme } from '../../context/ThemeContext'
 import ProductReviews, { ProductFeedbackTab, QuestionSummary, ReviewSummary } from '../../components/ProductReviews'
@@ -221,7 +221,7 @@ function dedupeGalleryItemsPreservingOrder(items: GalleryItemDedupe[]): GalleryI
 }
 
 /** Краткая строка под названием мебели (тип, цвет, размер) — без HTML из админки */
-const META_TITLE_MAX_LENGTH = 80
+const META_TITLE_MAX_LENGTH = 70
 const META_DESCRIPTION_MAX_LENGTH = 200
 
 const stripHtmlToPlainText = (html: string) => {
@@ -1516,7 +1516,7 @@ export default function ProductPage({
   ).trim() || defaultMetaTitle)
   // Единый шаблон «… из Турции | Mudaroba» (ТЗ SEO и ИИ-поиск, задача 6); услуги — как были
   const metaTitle = isService
-    ? limitTitle(baseMetaTitle, META_TITLE_MAX_LENGTH)
+    ? fitTitle(baseMetaTitle, SITE_NAME, META_TITLE_MAX_LENGTH)
     : withProductTitleSuffix(baseMetaTitle, {
       fromTurkey: t('product_title_from_turkey', 'из Турции'),
       siteName: SITE_NAME,

@@ -10,6 +10,8 @@ import BannerCarousel from '../../components/BannerCarouselMedia'
 import CardMasonryMedia from '../../components/CardMasonryMedia'
 import CategoryHero from '../../components/CategoryHero'
 import { getSiteOrigin } from '../../lib/urls'
+import { fitTitle } from '../../lib/seoText'
+import { SITE_NAME } from '../../lib/siteMeta'
 import { getLocalizedBrandName, getLocalizedBrandDescription, BrandTranslation } from '../../lib/i18n'
 
 interface Brand {
@@ -33,7 +35,7 @@ export default function BrandsPage({ brands }: { brands: Brand[] }) {
   const canonicalUrl = `${siteUrl}${localePrefix}${brandsPath}`
   const ruUrl = `${siteUrl}${brandsPath}`
   const enUrl = `${siteUrl}/en${brandsPath}`
-  const pageTitle = t('brands_page_title', 'Бренды | Mudaroba')
+  const pageTitle = fitTitle(t('brands_page_title', 'Бренды | Mudaroba'), SITE_NAME)
   const pageDescription = t('brands_page_description', 'Популярные бренды из Турции: одежда, обувь, электроника, аксессуары и товары для здоровья.')
 
   return (

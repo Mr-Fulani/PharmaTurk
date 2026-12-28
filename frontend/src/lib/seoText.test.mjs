@@ -4,7 +4,7 @@ import test from 'node:test'
 
 import i18next from 'i18next'
 
-import { appendSentenceIfShort, buildCategoryDescription, limitTitle, productImageAlt, splitSeoText, truncateAtWord, withProductTitleSuffix } from './seoText.js'
+import { appendSentenceIfShort, buildCategoryDescription, fitTitle, limitTitle, productImageAlt, splitSeoText, truncateAtWord, withProductTitleSuffix } from './seoText.js'
 
 test('short text is returned as is with collapsed whitespace', () => {
   assert.equal(truncateAtWord('  Аспирин   500  ', 200), 'Аспирин 500')
@@ -40,6 +40,34 @@ test('title keeps category and site suffix and shortens only the name', () => {
 
 test('short title is untouched', () => {
   assert.equal(limitTitle('Аспирин | Медикаменты | Mudaroba', 70), 'Аспирин | Медикаменты | Mudaroba')
+})
+
+test('fitTitle: название сайта остаётся, пока title не длиннее 70', () => {
+  assert.equal(fitTitle('Аспирин | Медикаменты | Mudaroba', 'Mudaroba'), 'Аспирин | Медикаменты | Mudaroba')
+  const exact = `${'я'.repeat(59)} | Mudaroba`
+  assert.equal(exact.length, 70)
+  assert.equal(fitTitle(exact, 'Mudaroba'), exact)
+})
+
+test('fitTitle: длиннее 70 — убирается хвост с названием сайта, текст не режется', () => {
+  // 78 знаков с хвостом — /how-to-order-medicines в отчёте Bing 28.12.2026
+  const hto = 'Как заказать лекарства из Турции и Европы — БАДы, заявка и доставка'
+  assert.equal(fitTitle(`${hto} | Mudaroba`, 'Mudaroba'), hto)
+  // хвост через тире — как у категорий
+  const category = 'Мужские кроссовки для бега и тренировок из Турции с доставкой — Mudaroba'
+  assert.equal(fitTitle(category, 'Mudaroba'), 'Мужские кроссовки для бега и тренировок из Турции с доставкой')
+  // название сайта в середине текста — не хвост, не трогается
+  assert.ok(fitTitle(`О нас — Mudaroba | ${'товары из Турции '.repeat(5).trim()}`, 'Mudaroba').includes('Mudaroba'))
+})
+
+test('fitTitle: без хвоста всё ещё длиннее — режется по границе слова', () => {
+  const name = 'Успейте приобрести по очень выгодной цене модели из лайкры и из плащевой ткани для бассейна'
+  const result = fitTitle(`${name} | Mudaroba`, 'Mudaroba')
+  assert.ok(result.length <= 70, result)
+  assert.ok(result.endsWith('…') && name.startsWith(result.slice(0, -1)), result)
+  assert.equal(result.slice(0, -1).split(' ').every((word) => name.split(' ').includes(word)), true)
+  // свой предел: место под номер страницы
+  assert.ok(fitTitle(`${name} — Mudaroba`, 'Mudaroba', 58).length <= 58)
 })
 
 test('short brand description gets the template as a separate sentence', () => {
@@ -111,7 +139,7 @@ test('product image alt uses the page-language name, not the stored Turkish alt'
 const RU = { fromTurkey: 'из Турции', siteName: 'Mudaroba' }
 const EN = { fromTurkey: 'from Turkey', siteName: 'Mudaroba' }
 
-test('title товара: дописывается «из Турции | Mudaroba», слова не убираются, пока влезает в 80', () => {
+test('title товара: дописывается «из Турции | Mudaroba», пока всё влезает в 70', () => {
   assert.equal(withProductTitleSuffix('Свитшот LC Waikiki', RU), 'Свитшот LC Waikiki из Турции | Mudaroba')
   assert.equal(
     withProductTitleSuffix('Свитшот LC Waikiki - стильная одежда для мужчин', RU),
@@ -121,50 +149,63 @@ test('title товара: дописывается «из Турции | Mudarob
     withProductTitleSuffix("LC Waikiki Sweatshirt - Stylish Men's Clothing", EN),
     "LC Waikiki Sweatshirt - Stylish Men's Clothing from Turkey | Mudaroba",
   )
-  // «купить с доставкой из Турции» сохраняется: 62 + 11 ≤ 80
+  // ровно 70 вместе с хвостом — хвост остаётся
+  const exact = `${'я'.repeat(49)} из Турции | Mudaroba`
+  assert.equal(exact.length, 70)
+  assert.equal(withProductTitleSuffix('я'.repeat(49), RU), exact)
+})
+
+test('title товара длиннее 70: первым убирается название сайта, «из Турции» остаётся', () => {
+  // 73 знака с хвостом: слова на месте, названия сайта нет
   assert.equal(
     withProductTitleSuffix('Мужская футболка Tommy Hilfiger — купить с доставкой из Турции', RU),
-    'Мужская футболка Tommy Hilfiger — купить с доставкой из Турции | Mudaroba',
+    'Мужская футболка Tommy Hilfiger — купить с доставкой из Турции',
+  )
+  // 61 + « из Турции» = 71: описание из двух слов не сократить до осмысленного — остаётся название
+  assert.equal(
+    withProductTitleSuffix('Сефал Форт (SEFAL FORT) 75 мг, 20 таблеток — цена, инструкция', RU),
+    'Сефал Форт (SEFAL FORT) 75 мг, 20 таблеток из Турции | Mudaroba',
+  )
+  assert.equal(
+    withProductTitleSuffix('Мирена (MIRENA, левоноргестрел), внутриматочная система из Турции', RU),
+    'Мирена (MIRENA, левоноргестрел), внутриматочная система из Турции',
   )
 })
 
 test('title товара: Турция уже есть — только « | Mudaroba»; сайт уже есть — без изменений', () => {
-  assert.equal(
-    withProductTitleSuffix('Мирена (MIRENA, левоноргестрел), внутриматочная система из Турции', RU),
-    'Мирена (MIRENA, левоноргестрел), внутриматочная система из Турции | Mudaroba',
-  )
+  assert.equal(withProductTitleSuffix('Мирена, внутриматочная система из Турции', RU), 'Мирена, внутриматочная система из Турции | Mudaroba')
   assert.equal(withProductTitleSuffix('Кроссовки | Обувь | Mudaroba', RU), 'Кроссовки | Обувь | Mudaroba')
-  // Длинный шаблон с сайтом по-прежнему режется до 80, хвост « | Категория | Mudaroba» сохраняется
+  // Длинный шаблон с сайтом: название сайта убирается, название товара режется, категория остаётся
   const longDefault = `${'Очень длинное название из поста Instagram '.repeat(3).trim()} | Одежда | Mudaroba`
   const limited = withProductTitleSuffix(longDefault, RU)
-  assert.ok(limited.length <= 80, limited)
-  assert.ok(limited.endsWith('… | Одежда | Mudaroba'), limited)
+  assert.ok(limited.length <= 70, limited)
+  assert.ok(limited.endsWith('… | Одежда'), limited)
   // «турецкий» — Турция уже есть; «Turkuaz» (бирюзовый) — нет
   assert.equal(withProductTitleSuffix('Турецкий кофе Mehmet Efendi', RU), 'Турецкий кофе Mehmet Efendi | Mudaroba')
   assert.equal(withProductTitleSuffix('Turkuaz Elbise', EN), 'Turkuaz Elbise from Turkey | Mudaroba')
   assert.equal(withProductTitleSuffix('', RU), '')
 })
 
-test('title товара длиннее 80: режется описание (Турция остаётся), не название; «Men\'s» не висит', () => {
+test('title товара длиннее 70: режется описание (Турция остаётся), не название; «Men\'s» не висит', () => {
   const long = 'Двухместный диван-кровать IKEA LYCKSELE LÖVÅS — купить с доставкой и сборкой по выгодной цене'
   const result = withProductTitleSuffix(long, RU)
-  assert.ok(result.length <= 80, result)
-  assert.ok(result.startsWith('Двухместный диван-кровать IKEA LYCKSELE LÖVÅS'))
-  assert.ok(result.endsWith('из Турции | Mudaroba'), result)
+  // описание убрано целиком — название сайта снова помещается и возвращается
+  assert.equal(result, 'Двухместный диван-кровать IKEA LYCKSELE LÖVÅS из Турции | Mudaroba')
+  const wordy = withProductTitleSuffix('Диван-кровать IKEA LYCKSELE — раскладной двухместный диван для гостиной и спальни', RU)
+  assert.equal(wordy, 'Диван-кровать IKEA LYCKSELE — раскладной двухместный диван из Турции')
   assert.equal(
     withProductTitleSuffix("Very Long Brand Name Cotton Sweatshirt Hoodie Model 2026 - Stylish Men's Clothing", EN),
-    'Very Long Brand Name Cotton Sweatshirt Hoodie Model 2026 from Turkey | Mudaroba',
+    'Very Long Brand Name Cotton Sweatshirt Hoodie Model 2026 from Turkey',
   )
 })
 
-test('title товара без описательной части длиннее 80: сначала без «из Турции», потом обрезка', () => {
-  const long = 'Очень длинное название товара без разделителя описания примерно на семьдесят символов'
-  const result = withProductTitleSuffix(long, RU)
-  assert.ok(result.length <= 80, result)
-  assert.ok(result.endsWith(' | Mudaroba'))
+test('title товара без описательной части длиннее 70: сначала без «из Турции», потом обрезка', () => {
+  const long = 'Очень длинное название товара без разделителя описания шестьдесят пять'
+  assert.equal(long.length, 70)
+  assert.equal(withProductTitleSuffix(long, RU), long)
   const huge = 'Х'.repeat(10) + ' ' + 'слово '.repeat(20)
   const cut = withProductTitleSuffix(huge, RU)
-  assert.ok(cut.length <= 80 && cut.endsWith('… | Mudaroba'), cut)
+  assert.ok(cut.length <= 70 && cut.endsWith('…') && !cut.includes('Mudaroba'), cut)
 })
 
 // Шаблон описания раздела: строки берутся из локалей, формы числа — как на сайте (i18next).
