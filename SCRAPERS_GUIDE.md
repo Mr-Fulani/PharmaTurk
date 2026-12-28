@@ -701,6 +701,7 @@ parser_class = get_parser(task.url)    # → по домену из URL
 | `intersport` | `IntersportParser` | intersport.com.tr, www.intersport.com.tr |
 | `spx` | `SpxParser` | spx.com.tr, www.spx.com.tr |
 | `aloparca` | `AloparcaParser` | aloparca.com, www.aloparca.com |
+| `myvitamins` | `MyvitaminsParser` | myvitamins.com, www.myvitamins.com |
 | `bershka` | `BershkaParser` | bershka.com, www.bershka.com |
 | `pullandbear` | `PullAndBearParser` | pullandbear.com, www.pullandbear.com |
 | `massimodutti` | `MassimoDuttiParser` | massimodutti.com, www.massimodutti.com |
@@ -1351,6 +1352,78 @@ aloparca.com и сервер фото `googlecdn.aloparca.com` отвечают 
 
 Тесты: `backend/apps/scrapers/test_aloparca_parser.py` (фрагменты настоящих страниц —
 `test_fixtures/aloparca/`), `backend/apps/catalog/tests/test_auto_part_numbers.py`.
+
+### 6.5.5. Myvitamins (`myvitamins.com`) — БАДы из Великобритании, цены в фунтах
+
+`MyvitaminsParser` — магазин БАДов одной марки (решение владельца 28.12.2026): ~110 товаров,
+цены в **GBP**. Платформа THG (Astro), без защиты для честного имени робота
+`MudarobaBot/1.0 (+https://mudaroba.com)` — и с сервера прода (проверено 28.12.2026). Без прокси,
+один поток, не чаще запроса в 2,5 с. Устройство сайта, robots.txt и условия сайта —
+`reports/myvitamins-parser-2026-12-28.md`.
+
+- **Список** — `/c/<раздел>/` и `?pageNumber=N`, по 28 товаров. Строки берутся из
+  `<script type="application/ld+json">` (`ItemList`: номер товара, адрес, цена); «всего» и «на
+  странице» — из `<view-more-pagination data-total data-limit>`. Весь каталог — `/c/product-a-z/`
+  (4 страницы). Страница за концом списка приходит без `ItemList` — это конец раздела, а первая
+  страница без товаров и страница без обоих блоков — ошибка формата.
+- **Карточка** `/p/<…>/<номер товара>/`. Предложения — во встроенном блоке
+  `const masterData = {…}`: `variants` — все фасовки и вкусы (номер, название с фасовкой,
+  штрихкод, цена, зачёркнутая `rrp`, `inStock`, опции «Amount» и «Flavour»). Тексты — раскрывающиеся
+  блоки страницы `<accordion-item>` (Description, Key Benefits, Suggested Use, Nutritional
+  Information, Ingredients, Product Details): в `masterData` части этих текстов нет. Фото — свои фото
+  открытой фасовки (`activeVariant.images`), нет — общие фото товара; фото из блока «с этим покупают»
+  не попадают.
+- **Каждая фасовка и вкус — отдельная карточка** (у БАДов нет вариантов):
+  `external_id = myvitamins-<номер фасовки>`, адрес — `…/<номер товара>/?variation=<номер фасовки>`,
+  название — как у магазина («Collagen Capsules - 90Capsules», «… - 60gummies - Strawberry»).
+  Состав и фото у фасовок разные (желатиновая и веганская капсула, вкусы), поэтому каждая фасовка
+  открывается своим адресом: запросов на товар — по числу фасовок. Ссылка с `?variation=` в задаче
+  «товар по ссылке» загружает одну фасовку, без него — все.
+- **Цена** — `price.price.amount`; валюта задаётся явно (`GBP`), а если сайт показал цены другой
+  страны (в `masterData` не фунты) — это ошибка формата, не запись «евро как фунты». `old_price` —
+  только `rrp`, когда он выше цены (магазин сам размечает его как `StrikethroughPrice`). Цена
+  подписки («Auto-Replenish») не берётся. Цена 0 — «не опубликована».
+- **Тексты** идут в `attributes["source_tabs"]` теми же ключами, что читает обработка БАДов
+  (`apps/ai/services/supplement_content.py`): `product_info` (описание, применение, таблица «на
+  порцию», Product Details), `supplement_indications` (Key Benefits, Why Choose), `ingredients`.
+  Строка таблицы — одной строкой, ячейки через « — ». Штрихкод — ещё и в `attributes["barcode"]`
+  (как у IlacFiyati: поиск по штрихкоду читает его оттуда). Фасовка и вкус — `attributes["pack"]`,
+  `["flavour"]`, `["options"]`.
+- **Не загружаются** (решение владельца): наборы (слово «Bundle» в названии или адресе), «собери
+  свой набор» (`isAdvancedBYOB`), подписки, товары без выбора фасовки «Amount» (цифровые гиды со
+  штрихкодом «PRERELEASE»). Это пропуск, а не ошибка: число по причинам — в «Причине остановки».
+- **Раздел** — все товары идут в «БАДы» (`supplements`); подкатегорию и русскую карточку
+  назначает обработка БАДов (`docs/SUPPLEMENTS_AI.md`). Бренд — со страницы (почти всё —
+  Myvitamins, несколько товаров магазин подписывает Myprotein), поэтому включён «Мультибрендовый
+  магазин».
+- **Точечный обход**: отпечаток строки списка — цена товара в списке (цена фасовки по умолчанию).
+  Смену цены или наличия другой фасовки строка не показывает — её ловит полное открытие раз в
+  ~30 дней и, после включения, проверка при открытии карточки.
+- **Ошибки**: 404/410 карточки или страницы фасовки — пропуск; нет `masterData`, блоков описания,
+  цены или отметки наличия — ошибка формата (5 подряд останавливают обход); 403 и проверка
+  Cloudflare — остановка без повторов; 429/503 — ожидание 60 и 180 с, затем «магазин ограничил
+  запросы». Адреса, закрытые robots.txt (`search=`, `sortBy=`, `facetFilters=`, корзина), не
+  запрашиваются.
+
+**Настройка в админке** — запись «myvitamins» создаёт миграция `scrapers/0040_myvitamins_scraper_config`
+(без сети; если записи ещё нет и в каталоге есть «БАДы»): «Включен» — да, **«Автосинхронизация» —
+выключена**, прокси выключен, задержка 2,5–4 с, 2 страницы и 300 товаров за запуск, категория по
+умолчанию «БАДы», «Мультибрендовый магазин» включён.
+
+**Проверка наличия** (`check_offer`) — один запрос страницы сохранённой фасовки, без ожиданий:
+цена и `inStock` из строки `variants`. Фасовки больше нет или 404 — «не найден»; нет блока данных —
+сбой формата; таймаут, 403, проверка Cloudflare — «источник недоступен», не «нет в наличии».
+**Выключено до пилота:** `myvitamins` не добавлен в `SOURCE_OFFER_VERIFICATION_SOURCES`,
+`PRODUCT_CARD_SOURCE_REFRESH_SOURCES`, `NIGHTLY_STOCK_CHECK_SOURCES` и
+`SUPPLEMENT_STOCK_ADAPTER_SOURCES` — после пилота дописать в `.env` прода и пересоздать `backend`,
+`celeryworker`, `celerybeat`.
+
+**Зависимость:** курс фунта, наценка и показ цен в других валютах — отдельный PR «фунт как валюта»
+(`apps/catalog`). Без него товар сохраняется с `currency = GBP`, но пересчёта в рубли и другие
+валюты нет.
+
+Тесты: `backend/apps/scrapers/test_myvitamins_parser.py` (фрагменты настоящих страниц —
+`test_fixtures/myvitamins/`).
 
 ### 6.6. LC Waikiki (`lcw.com`)
 
@@ -2688,6 +2761,7 @@ docker compose up -d
 | Парсер SuperStep (раскладка) | `backend/apps/scrapers/parsers/superstep.py` |
 | Парсер Intersport (инвентарь, раскладка) | `backend/apps/scrapers/parsers/intersport.py` |
 | Парсер SPX (снаряжение, раскладка) | `backend/apps/scrapers/parsers/spx.py` |
+| Парсер Myvitamins (БАДы, GBP) | `backend/apps/scrapers/parsers/myvitamins.py` |
 | Сервис интеграции | `backend/apps/scrapers/services.py` |
 | Модели ScraperConfig/Task | `backend/apps/scrapers/models.py` |
 | Admin парсеров | `backend/apps/scrapers/admin.py` |

@@ -18,6 +18,7 @@ EXPECTED_PARSERS = {
     "pullandbear",
     "superstep",
     "aloparca",
+    "myvitamins",
 }
 
 
