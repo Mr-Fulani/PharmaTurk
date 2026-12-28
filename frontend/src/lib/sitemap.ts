@@ -113,7 +113,13 @@ export function buildUrl(
 }
 
 export function generateSitemapXml(urls: SitemapUrl[]): string {
-  const urlsXml = urls
+  // Английская версия — отдельная запись со своим <loc> и теми же hreflang:
+  // адрес только в xhtml:link Bing записью карты не считает (12.2026).
+  const entries = urls.flatMap((url) => {
+    const en = url.alternates?.find((alt) => alt.lang === 'en')
+    return en ? [url, { ...url, loc: en.href }] : [url]
+  })
+  const urlsXml = entries
     .map((url) => {
       const alternatesXml = (url.alternates || [])
         .map(
