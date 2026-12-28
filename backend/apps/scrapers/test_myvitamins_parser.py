@@ -37,6 +37,7 @@ from apps.scrapers.parsers.myvitamins import (
     MyvitaminsFormatError,
     MyvitaminsParser,
     html_to_text,
+    main_pack,
     skip_reason,
 )
 from apps.scrapers.parsers.registry import get_parser
@@ -140,7 +141,7 @@ def test_card_with_two_packs_gives_two_products():
     assert parser.requested == [COLLAGEN, f"{COLLAGEN}?variation=13715636"]
     assert [p.external_id for p in products] == ["myvitamins-11338776", "myvitamins-13715636"]
     big, small = products
-    assert (big.name, small.name) == ("Collagen Capsules - 90Capsules", "Collagen Capsules - 30Capsules")
+    assert (big.name, small.name) == ("Collagen Capsules 90Capsules", "Collagen Capsules 30Capsules")
     assert (big.price, big.old_price, small.price, small.old_price) == (8.0, 15.99, 3.0, 5.99)
     assert {p.currency for p in products} == {"GBP"}
     assert (big.barcode, small.barcode) == ("5056104501610", "5059883178868")
@@ -196,7 +197,7 @@ def test_each_pack_has_its_own_composition():
     by_id = {p.external_id: p for p in products}
     assert set(by_id) == {"myvitamins-11041122", "myvitamins-13123307"}
     gelatin, vegan = by_id["myvitamins-11041122"], by_id["myvitamins-13123307"]
-    assert gelatin.name == "Vitamin D3 Softgels - 360Softgels - Non-Vegan"
+    assert gelatin.name == "Vitamin D3 Softgels Non-Vegan 360Softgels"
     assert gelatin.attributes["options"] == {"Flavour": "Non-Vegan", "Amount": "360Softgels"}
     assert "Beef Gelatine" in gelatin.attributes["source_tabs"]["ingredients"]["text"]
     assert "Beef Gelatine" not in vegan.attributes["source_tabs"]["ingredients"]["text"]
@@ -218,10 +219,15 @@ def test_flavours_are_separate_products():
     products = _parser().parse_product_detail(SITE + HYDRATE)
 
     assert [p.name for p in products] == [
-        "Hydrate | Electrolyte Powder - 90G - 20servings - Summer Berries",
-        "Hydrate | Electrolyte Powder - 90G - 20servings - Apple & Kiwi",
+        "Hydrate | Electrolyte Powder Summer Berries 90G",
+        "Hydrate | Electrolyte Powder Apple & Kiwi 90G",
     ]
     assert [p.attributes["flavour"] for p in products] == ["Summer Berries", "Apple & Kiwi"]
+    # Полная строка фасовки магазина остаётся в атрибутах.
+    assert products[0].attributes["pack"] == "90G - 20servings"
+    assert products[0].attributes["myvitamins_variant_title"] == (
+        "Hydrate | Electrolyte Powder - 90G - 20servings - Summer Berries"
+    )
     assert [p.barcode for p in products] == ["5059883569192", "5059883569208"]
 
 
@@ -235,7 +241,7 @@ def test_single_pack_card_and_brand_from_the_page():
     assert len(products) == 1
     product = products[0]
     assert product.external_id == "myvitamins-17164969" and product.attributes["myvitamins_group_id"] == "17164965"
-    assert product.name == "Berberine Capsules - 30CAPSULES, 30servings"
+    assert product.name == "Berberine Capsules 30CAPSULES"
     assert (product.price, product.old_price, product.barcode) == (10.0, 19.99, "5059883501161")
     assert product.brand == "Myprotein"
     # Состава на странице нет — раздела «ingredients» тоже нет, описание всё равно не пустое.
@@ -253,6 +259,16 @@ def test_bundle_and_digital_guide_are_skipped_not_errors(path, reason):
     assert parser.parse_product_detail(SITE + path) is None
     assert parser.skipped == {reason: 1} and parser.item_errors == 0
     assert reason in parser.stop_reason and parser.requested == [path]
+
+
+def test_main_pack_is_weight_or_piece_count_not_servings():
+    assert main_pack("90Capsules") == "90Capsules"
+    assert main_pack("90G - 20servings") == "90G"
+    assert main_pack("360G, 30servings") == "360G"
+    assert main_pack("30CAPSULES, 30servings") == "30CAPSULES"
+    assert main_pack("61 servings / 245Capsules") == "245Capsules"
+    assert main_pack("20servings") == "20servings"
+    assert main_pack("") == ""
 
 
 def test_skip_rules():

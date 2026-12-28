@@ -15,7 +15,8 @@ Information, Ingredients, Product Details) — то, что видит поку�
 поэтому каждая фасовка открывается своим адресом ``?variation=<номер>``.
 
 У БАДов нет вариантов: каждая фасовка и вкус — отдельная карточка
-(``external_id = myvitamins-<номер фасовки>``). Наборы («Bundle»), «собери свой набор»,
+(``external_id = myvitamins-<номер фасовки>``). Название — «товар, вкус, фасовка»: фасовка
+стоит в конце, как у остальных БАДов каталога, — так её разбирает обработка БАДов. Наборы («Bundle»), «собери свой набор»,
 подписки и товары без выбора фасовки (цифровые гиды) не загружаются — это пропуск, не ошибка.
 
 Вежливый режим: один поток, не чаще запроса в 2,5 с, честное имя робота, без прокси.
@@ -77,6 +78,9 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _BUNDLE_RE = re.compile(r"\bbundles?\b", re.IGNORECASE)
 _SUBSCRIPTION_RE = re.compile(r"\bsubscriptions?\b", re.IGNORECASE)
 
+_AMOUNT_SPLIT_RE = re.compile(r"\s*(?:,|/|\s-\s)\s*")
+_SERVINGS_RE = re.compile(r"^\d+(?:[.,]\d+)?\s*servings?$", re.IGNORECASE)
+
 SKIP_BUNDLE = "набор"
 SKIP_BUILD_YOUR_OWN = "собери свой набор"
 SKIP_SUBSCRIPTION = "подписка"
@@ -95,6 +99,16 @@ def html_to_text(value: str) -> str:
         if cells:
             lines.append(" — ".join(cells))
     return "\n".join(lines)
+
+
+def main_pack(amount: str) -> str:
+    """Фасовка для названия: «90G - 20servings» → «90G», «61 servings / 245Capsules» → «245Capsules».
+
+    Магазин пишет в опции «Amount» и вес или число штук, и число порций; в названии остаётся
+    вес или число штук (порции — только если другого нет). Полная строка — в ``attributes["pack"]``.
+    """
+    parts = [part for part in _AMOUNT_SPLIT_RE.split(clean_text(amount)) if part]
+    return next((part for part in parts if not _SERVINGS_RE.match(part)), parts[0] if parts else "")
 
 
 def skip_reason(master: Dict[str, Any], slug: str) -> str:
@@ -524,14 +538,17 @@ class MyvitaminsParser(BaseScraper):
     ) -> ScrapedProduct:
         sku = str(row["sku"])
         price, old_price, is_available = self._offer_fields(row, url)
-        name = clean_text(str(row.get("title") or detail.get("title") or master.get("pageTitle") or ""))
-        if not name:
-            raise MyvitaminsFormatError(f"у фасовки {sku} нет названия: {url}")
         options = {
             str(choice.get("optionKey")): clean_text(str(choice.get("title") or choice.get("key") or ""))
             for choice in row.get("choices") or []
             if isinstance(choice, dict) and choice.get("optionKey")
         }
+        title = clean_text(str(master.get("pageTitle") or ""))
+        if not title:
+            raise MyvitaminsFormatError(f"у товара нет названия (pageTitle): {url}")
+        # «Multivitamin Gummies Strawberry 60gummies»: товар, вкус, фасовка в конце.
+        name = " ".join(part for part in (title, options.get("Flavour", ""), main_pack(options.get("Amount", ""))) if part)
+
         ingredients = texts.get("ingredients", "")
         usage = texts.get("suggesteduse") or texts.get("directions") or ""
         details = texts.get("productdetails", "")
@@ -586,7 +603,8 @@ class MyvitaminsParser(BaseScraper):
                 # Как у ilacfiyati: поиск по штрихкоду читает его из атрибутов товара.
                 "barcode": barcode,
                 "myvitamins_group_id": str(master.get("masterSku") or self._group_id(url)),
-                "myvitamins_group_title": clean_text(str(master.get("pageTitle") or "")),
+                "myvitamins_group_title": title,
+                "myvitamins_variant_title": clean_text(str(row.get("title") or "")),
                 "options": options,
                 "pack": options.get("Amount", ""),
                 "flavour": options.get("Flavour", ""),
