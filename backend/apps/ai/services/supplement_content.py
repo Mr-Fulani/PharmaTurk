@@ -1326,6 +1326,19 @@ SYSTEM_PROMPT = """
 Ответ — строго JSON: {"brand": "...", "brand_ru": "...", "product": {"ru": "...", "en": "..."}, "ingredients": [{"ru": "...", "en": "...", "dose": "..."}], "serving": {"ru": "...", "en": "..."}, "description": {"ru": ["..."], "en": ["..."]}}
 """
 
+
+def card_system_prompt(sections: dict) -> str:
+    """Запрос карточки: у источника не на турецком (язык — по тексту разделов) модели не говорят «товары из
+    Турции» и «турецкие слова»."""
+    if supplement_memory.source_language(sections) == "tr":
+        return SYSTEM_PROMPT
+    return (
+        SYSTEM_PROMPT.replace(" (товары из Турции)", "")
+        .replace("точные переводы турецких слов этого названия", "точные переводы слов этого названия")
+        .replace("Без турецких слов и их транслитерации", "Без непереведённых слов источника и их транслитерации")
+    )
+
+
 # Путь приёма для покупателя: «внутрь», а не «перорально».
 _PLAIN_ROUTES = {"перорально": ("внутрь", "orally"), "сублингвально": ("под язык", "under the tongue")}
 
@@ -1659,7 +1672,7 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
     memory_texts = {locale: memory_block_texts(blocks, locale, source_name) for locale in ("ru", "en")}
     program_blocks = [supplement_memory.BLOCK_TITLES[kind][0] for kind in supplement_memory.BLOCK_KINDS if kind in blocks.ru]
     llm_result = llm.generate_content(
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=card_system_prompt(sections),
         user_prompt=_user_prompt(
             source_name, _known_brand_ru(source_name), pack, input_data, sections, program_blocks
         ),

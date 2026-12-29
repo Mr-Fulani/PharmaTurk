@@ -13,6 +13,10 @@ namespace ``supplement_line``.
 нумерованными запросами с проверкой сдвига ответа — как абзацы инструкций
 лекарств (``medicine_memory.translate_paragraphs``). Блок попадает в карточку,
 только если переведены все его части.
+
+Источник на английском (язык — по тексту разделов, ``source_language``) разбирается отдельно: подписи
+«Ingredients:», «Suggested Use:», свой промпт переводчика и свои проверки перевода; в английской
+карточке названия веществ — как в источнике, фразы этикетки — своими словами, не копией магазина.
 """
 
 from __future__ import annotations
@@ -60,6 +64,27 @@ LINE_SYSTEM_PROMPT = (
     "«Food supplements are not a substitute for a varied diet». Единицы в русском — по-русски: мг, мкг, г, мл, МЕ, КОЕ («10 ml» = «10 мл»), проценты — «0,26 %». Турецкие и латинские дубли в скобках не переноси: «Menthol (mentol)» = «ментол», «bir-üç (1-3)» = «1–3». «11 yaş ve üzeri yetişkinler» = «взрослым и детям от 11 лет». Числа пиши цифрами, как в источнике («Günde 1 "
     "tablet» = «1 таблетка в день»). Латинские названия бактерий и растений (Lactobacillus acidophilus) оставляй "
     "латиницей; других английских слов в русском переводе нет. Ответ — строго JSON."
+)
+
+# Источник на английском (определяется по тексту разделов, ``source_language``). Тексты карточки — свои, не копия
+# магазина (решение владельца 29.12.2026): названия веществ в EN остаются как в источнике (это факты), а фразы
+# этикетки модель передаёт по-английски своими словами.
+LINE_SYSTEM_PROMPT_EN = (
+    "Ты переводчик этикеток биологически активных добавок (БАД). Переводи с английского на русский "
+    "(поле ru) компоненты состава и строки этикетки: способ применения, предупреждения, условия хранения. Каждый "
+    "элемент переводи полностью и отдельно: не сокращай, не пересказывай, не объединяй и ничего не добавляй. "
+    "Сохраняй каждое число, единицу, процент и код пищевой добавки (E 551). Русский — естественный язык "
+    "этикетки: «Do not exceed the stated recommended daily dose» = «Не превышайте рекомендуемую суточную дозу», "
+    "«Keep out of the reach of young children» = «Хранить в недоступном для маленьких детей месте», «food "
+    "supplement» = «БАД». Вещества — принятыми названиями: «bulking agent» = наполнитель, «anti-caking agent» = "
+    "антислёживающий агент, «glazing agent» = глазирователь, «humectant» = влагоудерживающий агент, «gelling "
+    "agent» = желирующий агент, «capsule shell» = оболочка капсулы, «softgel» = мягкая капсула, «gummy» = "
+    "жевательная конфета. «with food» = «во время еды», «on an empty stomach» = «натощак». Единицы — по-русски: "
+    "мг, мкг, г, мл, МЕ, КОЕ («500ml» = «500 мл»), десятичная запятая («4.6g» = «4,6 г»), проценты — «75 %». "
+    "Числа пиши цифрами: «one capsule» = «1 капсула». Латиницей остаются только торговые названия со знаком ® "
+    "или ™ («Creapure®») и латинские названия растений и бактерий (Bambusa vulgaris); других английских слов "
+    "в русском переводе нет. Поле en: компонент состава — как в источнике; фразу этикетки передай по-английски "
+    "своими словами — тот же смысл, те же числа и запреты, но не дословная копия строки. Ответ — строго JSON."
 )
 
 # Подписи разделов на странице БАДа (``fold_tr``, без двоеточия). Подпись другого
@@ -140,6 +165,8 @@ _DOSE_LIMIT_RE = re.compile(r"\d+\s*(?:kapsul|tablet|sase|olcek|damla|ml|pastil|
 def _dose_table_actives(sections: dict) -> list[str]:
     """Вещества таблицы доз — только между её заголовком («Her 3 Tablette», «%BRD», «Etken Madde») и следующей
     подписью: «Kafein» / «80 mg» или «Kafein 150 mg» в одной строке (NUTRAXIN QUICK-SLIM 7423)."""
+    if source_language(sections) == "en":
+        return _english_dose_table_actives(sections)
     names = []
     for text in sections.values():
         lines = [fold_tr(line).strip() for line in str(text or "").split("\n") if line.strip()]
@@ -330,8 +357,73 @@ def _meaning_problems(folded_source: str, ru: str, en: str) -> list[str]:
     return problems
 
 
-def line_problems(source: str, ru: str, en: str) -> list[str]:
-    """Причины не принимать перевод части сверх проверок абзацев лекарств."""
+def _ru_form_problems(ru: str) -> list[str]:
+    """Ошибки русской формы — не зависят от языка источника."""
+    problems = []
+    # «принимать 1 таблетка» — именительный после «принимать (по)» (VIAPECIA 7555, OCEAN 7746, пилот 4 на проде).
+    # «1 мерная ложка», «1 жевательная конфета» — с прилагательным (ревью #332).
+    if re.search(
+        r"(?i)\b(?:принима|употребля|применя)\w*\s+(?:по\s+)?1\s+(?:\w+[ая]я\s+)?(?:таблетка|капсула|пастилка|конфета|ложка)\b",
+        ru,
+    ):
+        problems.append("ru_grammar")
+    # «Взрослым и детям от 11 лет женщинам» — склейка двух групп (волна 1б на проде 10.11.2026).
+    if re.search(r"(?i)\bлет\s+(?:женщинам|мужчинам)\b", ru):
+        problems.append("ru_grammar")
+    # Диапазон дважды: «bir-üç (1-3)» → «1–3 (1-3) капсулы» (SOLGAR 7256).
+    # Только то же число: «D3 (1)» — сноска, не повтор (ревью #328).
+    if any(
+        re.sub(r"\s|[–-]", "-", a) == re.sub(r"\s|[–-]", "-", b)
+        # «Омега-3 (3)» — число в названии вещества, не диапазон.
+        for a, b in re.findall(r"(?<![\w-])(\d+(?:\s*[–-]\s*\d+)?)\s*\(\s*(\d+(?:\s*[–-]\s*\d+)?)\s*\)", ru)
+    ):
+        problems.append("number_repeated")
+    return problems
+
+
+_EN_UNDER_AGE_RE = re.compile(r"\b(?:under|below|younger than)\s+(?:the age of\s+)?\d")
+_EN_OVER_AGE_RE = re.compile(
+    r"\b(?:over|above|older than)\s+(?:the age of\s+)?\d|\d\s*(?:\+|(?:years?\s+)?and\s+(?:over|above|older))"
+)
+_EN_WITH_FOOD_RE = re.compile(r"\bwith (?:a |your )?(?:food|meals?)\b|\bat mealtimes?\b")
+_EN_SOURCE_NEGATION_RE = re.compile(r"\b(?:not|never|no|avoid|cannot)\b|n't")
+
+
+def _english_line_problems(source: str, ru: str, en: str) -> list[str]:
+    """Проверки перевода строки с английского: те же причины, что у турецкого источника."""
+    problems = []
+    low = source.lower()
+    # Латиницей в переводе остаются торговое название со знаком («Creapure®») и латинское название в скобках
+    # («(Bambusa vulgaris)»); остальное — непереведённые слова источника. Единицы — по-русски.
+    allowed = {word.lower() for word in re.findall(r"([A-Za-z]+)\s*[®™]", source)}
+    for pair in re.findall(r"\(\s*([A-Z][a-z]+)\s+([a-z]+)\s*\)", source):
+        allowed.update(word.lower() for word in pair)
+    if (
+        any(word.lower() not in allowed for word in _LATIN_WORD_RE.findall(ru)) or _RU_LATIN_UNIT_RE.search(ru)
+        or not re.search(r"[А-Яа-яЁё]", ru)
+    ):
+        problems.append("ru_untranslated")
+    problems.extend(_ru_form_problems(ru))
+    if _EN_SOURCE_NEGATION_RE.search(low) and not _negated(ru, en):
+        problems.append("negation_lost")
+    with_food, empty = _EN_WITH_FOOD_RE.search(low), "empty stomach" in low
+    ru_low = ru.lower()
+    if with_food and not empty and (not _RU_DURING_MEAL_RE.search(ru) or "после еды" in ru_low or "натощак" in ru_low):
+        problems.append("meal_timing_mistranslated")
+    if empty and not with_food and "натощак" not in ru_low:
+        problems.append("meal_timing_mistranslated")
+    under, over = _EN_UNDER_AGE_RE.search(low), _EN_OVER_AGE_RE.search(low)
+    if under and not over and not _RU_UNDER_RE.search(ru):
+        problems.append("age_mistranslated")
+    if over and not under and not _RU_OVER_RE.search(ru):
+        problems.append("age_mistranslated")
+    return problems
+
+
+def line_problems(source: str, ru: str, en: str, language: str = "tr") -> list[str]:
+    """Причины не принимать перевод части сверх проверок абзацев лекарств. ``language`` — язык источника."""
+    if language == "en":
+        return _english_line_problems(source, ru, en)
     problems = []
     # Вещество словаря переведено иначе: «Rezene» — «укроп», «Mine Çiçeği» — «мята» (пилот 05.11.2026).
     missing = supplement_glossary.missing_terms(source, ru, en)
@@ -369,25 +461,7 @@ def line_problems(source: str, ru: str, en: str) -> list[str]:
             and not _LATIN_BINOMIAL_RE.fullmatch(source.strip()))
     ):
         problems.append("ru_untranslated")
-    # «принимать 1 таблетка» — именительный после «принимать (по)» (VIAPECIA 7555, OCEAN 7746, пилот 4 на проде).
-    # «1 мерная ложка», «1 жевательная конфета» — с прилагательным (ревью #332).
-    if re.search(
-        r"(?i)\b(?:принима|употребля|применя)\w*\s+(?:по\s+)?1\s+(?:\w+[ая]я\s+)?(?:таблетка|капсула|пастилка|конфета|ложка)\b",
-        ru,
-    ):
-        problems.append("ru_grammar")
-    # «Взрослым и детям от 11 лет женщинам» — склейка двух групп (волна 1б на проде 10.11.2026).
-    if re.search(r"(?i)\bлет\s+(?:женщинам|мужчинам)\b", ru):
-        problems.append("ru_grammar")
-    # Диапазон дважды: «bir-üç (1-3)» → «1–3 (1-3) капсулы» (SOLGAR 7256).
-    # Только то же число: «D3 (1)» — сноска, не повтор (ревью #328).
-    if any(
-        re.sub(r"\s|[–-]", "-", a) == re.sub(r"\s|[–-]", "-", b)
-        # «Омега-3 (3)» — число в названии вещества, не диапазон.
-        for a, b in re.findall(r"(?<![\w-])(\d+(?:\s*[–-]\s*\d+)?)\s*\(\s*(\d+(?:\s*[–-]\s*\d+)?)\s*\)", ru)
-    ):
-        problems.append("number_repeated")
-    return problems + _meaning_problems(folded_source, ru, en)
+    return problems + _ru_form_problems(ru) + _meaning_problems(folded_source, ru, en)
 
 
 @dataclass
@@ -653,6 +727,137 @@ def _without_attribute_table(lines: list[str]) -> list[str]:
     return lines[:end] if "form" in labels else lines
 
 
+# ── Английский источник ──────────────────────────────────────────────────────
+# Язык разделов — по тексту: служебные слова английского против турецких слов и букв. Турецкая страница с
+# английской копией состава («INGREDIENTS: …», ZADE VITAL) остаётся турецкой.
+_EN_WORDS_RE = re.compile(r"\b(?:the|and|of|with|this|not|for|ingredients|contains?|daily|store|use)\b")
+_TR_WORDS_RE = re.compile(r"\b(?:ve|ile|bir|bu|veya|olarak|edilen)\b|[ğışçöü]")
+
+
+def source_language(sections: dict) -> str:
+    """«en» — разделы источника на английском, иначе «tr» (весь прежний каталог)."""
+    text = " ".join(str(value or "") for value in (sections or {}).values()).lower()
+    english = len(_EN_WORDS_RE.findall(text))
+    return "en" if english >= 2 and english > len(_TR_WORDS_RE.findall(text)) else "tr"
+
+
+# Подпись в начале строки → что под ней: блок, «general» (фразы этикетки — по содержанию) или «skip» (таблица
+# пищевой ценности, характеристики). Текст до первой подписи — описание товара, в блоки не идёт.
+_EN_LABELS = {
+    "ingredients": "composition",
+    "suggested use": "usage",
+    "directions": "usage",
+    "warning": "warnings",
+    "warnings": "warnings",
+    "allergens": "warnings",
+    "storage": "storage",
+    "important information": "general",
+    "nutritional information": "skip",
+    "product details": "skip",
+}
+_EN_LABEL_RE = re.compile(r"^([A-Za-z ]{2,40}?)\s*:\s*(.*)$")
+# Обещания пользы («Vitamin C contributes to …», «Supports bones and teeth») — БАДу на карточке нельзя.
+_EN_CLAIM_RE = re.compile(r"contribut|support|promot|\bhelps?\b|\baids?\b|boost|maintain|maintenance|benefit|improv|enhanc")
+# Реклама и товарный знак: «It’s easy to make part of your everyday routine», «… is a registered trademark of …».
+_EN_ADVERT_RE = re.compile(r"trademark|\beasy\b|convenient|delicious")
+# Фраза о другом вкусе той же страницы или ссылка на вёрстку: «(applicable to the Orange & Mango flavour only)»,
+# «see our Nutritional Information section», «see ingredients in bold».
+_EN_VARIANT_RE = re.compile(r"\bflavours?\b|\bsee (?:our|the|ingredients)\b|\bin bold\b")
+# Порция в способе применения — другого вкуса: «The suggested serving size above is based on the Orange & Mango
+# flavour» — блок не показывается (порошок с тремя вкусами на одной странице).
+_EN_VARIANT_DOSE_RE = re.compile(r"based on the .*flavour|other flavours")
+# «Suitable for vegetarians and vegans» — свойство товара, не предупреждение; «Not suitable …» — предупреждение.
+_EN_PROPERTY_RE = re.compile(r"^suitable for\b")
+_EN_STORAGE_RE = re.compile(r"^(?:store|keep)\b.*\b(?:cool|dry|refrigerat|sunlight|temperature)|°c")
+_EN_WARNING_RE = re.compile(
+    r"\bdo not\b|\bnot suitable\b|\bshould not\b|\bkeep out\b|\bmay (?:also )?contain\b|\bhandles\b|\bconsult\b|"
+    r"\bpregnan|\bbreast-?feed|\ballerg|\bdoctor\b|\bavoid\b"
+)
+# «Take 2 tablets daily, do not exceed the dose» — указание о приёме, остаётся в способе применения.
+_EN_INTAKE_START_RE = re.compile(r"(?:consume|take|add|mix|dissolve|chew)\b")
+_EN_USAGE_RE = re.compile(
+    r"\bconsume\b|\btake[ns]?\b|\badd(?:ing)?\b|\bmix(?:ing)?\b|\bdissolve\b|\bchew\b|\bdaily\b|\b(?:a|per) day\b|"
+    r"\bwith (?:food|water|a meal|meals)\b"
+)
+_EN_DOSE_RE = re.compile(
+    r"(?:\d|½|\b(?:one|two|three|four|half))\s*(?:an?\s+)?(?:[a-z-]+\s+){0,2}?"
+    r"(?:capsule|softgel|tablet|gumm|sachet|scoop|drop|ml\b|g\b|spray|stick|teaspoon|tablespoon|lozenge)|"
+    r"\bdaily\b|\b(?:a|per) day\b|\bonce\b|\btwice\b"
+)
+_EN_EXCIPIENT_RE = re.compile(
+    r"^(?:capsule shell|glazing agent|bulking agent|anti-caking|sweetener|colou?r|acids?\b|acidity regulator|"
+    r"gelling agent|humectant|thickener|emulsifier|stabiliser|preservative|water$|magnesium stearate|silicon dioxide|"
+    r"microcrystalline|hydroxypropyl)|flavourings?$"
+)
+# Пищевая ценность в таблице «Nutritional Information» — не действующие вещества.
+_EN_NUTRITION_FACT_RE = re.compile(r"^(?:energy|(?:total )?fat|of which|carbohydrates?|fibre|protein|salt)\b")
+_EN_AMOUNT_RE = re.compile(r"<?[\d.,]+\s*(?:mg|mcg|[µμ]g|g|iu|ml|cfu)")
+
+
+def _is_english_excipient(folded: str) -> bool:
+    return bool(_EN_EXCIPIENT_RE.search(folded.split("(")[0].strip()))
+
+
+def _english_dose_table_actives(sections: dict) -> list[str]:
+    """Вещества таблицы доз: строки «Vitamin D3 — 25.0μg — 500» без заголовков и пищевой ценности."""
+    names = []
+    for text in sections.values():
+        for line in str(text or "").split("\n"):
+            cells = [cell.strip().lower() for cell in line.split(" — ")]
+            if (
+                len(cells) >= 2 and _EN_AMOUNT_RE.fullmatch(cells[1]) and re.search(r"[a-z]{3}", cells[0])
+                and not _EN_NUTRITION_FACT_RE.search(cells[0])
+            ):
+                names.append(cells[0])
+    return list(dict.fromkeys(names))
+
+
+def _english_section_parts(sections: dict[str, str]) -> tuple[dict[str, list[str]], dict[str, str]]:
+    parts: dict[str, list[str]] = {kind: [] for kind in BLOCK_KINDS}
+    hidden: dict[str, str] = {}
+    variant_dose = False
+    for text in sections.values():
+        current: Optional[str] = None
+        for raw in str(text or "").split("\n"):
+            line = normalize_source_text(raw)
+            match = _EN_LABEL_RE.match(line)
+            if match and match.group(1).strip().lower() in _EN_LABELS:
+                current, line = _EN_LABELS[match.group(1).strip().lower()], match.group(2).strip()
+            if not line or current in (None, "skip"):
+                continue
+            if current == "composition":
+                # «Bamboo Leaf Extract ( Bambusa vulgaris )», лишняя скобка в конце списка: «…, Biotin).»
+                for item in _split_top_level(re.sub(r"\(\s+", "(", re.sub(r"\s+\)", ")", line))):
+                    parts["composition"].append(item.rstrip(")") if item.count(")") > item.count("(") else item)
+                current = "general"
+                continue
+            for sentence in _sentences(line):
+                low = sentence.lower()
+                variant_dose = variant_dose or (current == "usage" and bool(_EN_VARIANT_DOSE_RE.search(low)))
+                if sentence.endswith("?") or any(
+                    regex.search(low) for regex in (_EN_CLAIM_RE, _EN_ADVERT_RE, _EN_VARIANT_RE, _EN_PROPERTY_RE)
+                ):
+                    continue
+                if _EN_STORAGE_RE.search(low):
+                    target = "storage"
+                elif _EN_WARNING_RE.search(low) and not (current == "usage" and _EN_INTAKE_START_RE.match(low)):
+                    target = "warnings"
+                elif current == "usage" and _EN_USAGE_RE.search(low):
+                    target = "usage"
+                elif current == "warnings":
+                    target = "warnings"
+                else:
+                    continue
+                parts[target].append(re.sub(r"\.{2,}$", ".", sentence))
+    if variant_dose:
+        parts["usage"] = []
+        hidden["usage"] = "variant_dependent"
+    elif parts["usage"] and not any(_EN_DOSE_RE.search(item.lower()) for item in parts["usage"]):
+        parts["usage"] = []
+        hidden["usage"] = "no_dose"
+    return _finish_parts(parts, hidden, sections, _is_english_excipient)
+
+
 def section_parts(sections: dict[str, str]) -> dict[str, list[str]]:
     """Разделы источника → {вид блока: части по порядку, без повторов}."""
     return _section_parts(sections)[0]
@@ -660,7 +865,9 @@ def section_parts(sections: dict[str, str]) -> dict[str, list[str]]:
 
 def _section_parts(sections: dict[str, str]) -> tuple[dict[str, list[str]], dict[str, str]]:
     """→ (части блоков, {скрытый блок: причина}): «too_long» — часть длиннее UNIT_MAX_CHARS, «prose_list» — состав
-    фразой («… içerir», «A, C, E»)."""
+    фразой («… içerir», «A, C, E»), «variant_dependent» — порция другого вкуса той же страницы."""
+    if source_language(sections) == "en":
+        return _english_section_parts(sections)
     parts: dict[str, list[str]] = {kind: [] for kind in BLOCK_KINDS}
     hidden: dict[str, str] = {}
     other_items: list[str] = []
@@ -805,22 +1012,27 @@ def _section_parts(sections: dict[str, str]) -> tuple[dict[str, list[str]], dict
     if parts["usage"] and not any(_USAGE_DOSE_RE.search(fold_tr(item)) for item in parts["usage"]):
         parts["usage"] = []
         hidden["usage"] = "no_dose"
+    return _finish_parts(parts, hidden, sections, _is_excipient)
+
+
+def _finish_parts(parts: dict, hidden: dict, sections: dict, is_excipient) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """Общий конец разбора: неполный состав, список из одних вспомогательных веществ, слишком длинные части."""
     # «Ürün Bileşimi» из вспомогательных веществ и одного действующего, а остальные действующие — в таблице доз
     # («Her 3 Tablette: Yeşil Çay …», NUTRAXIN QUICK-SLIM 7423): такой «Состав» вводит в заблуждение — не показываем.
     # Состав с одним действующим веществом («L askorbik asit» + вспомогательные) — полный, его не трогаем.
     composition = parts["composition"]
-    excipient_share = sum(_is_excipient(fold_tr(item)) for item in composition) / len(composition) if composition else 0
+    excipient_share = sum(is_excipient(fold_tr(item)) for item in composition) / len(composition) if composition else 0
     if 0.7 <= excipient_share < 1:
         actives = _dose_table_actives(sections)
         listed = fold_tr(" ".join(composition))
         covered = [name for name in actives if any(word in listed for word in name.split() if len(word) >= 4)]
         # Скрываем, только если действующих в «Составе» меньше, чем веществ в таблице: «Kolekalsiferol, Menakinon-7»
         # против «Vitamin D3 / Vitamin K2» — полный состав, названный по-химически (ревью #331).
-        non_excipients = sum(not _is_excipient(fold_tr(item)) for item in composition)
+        non_excipients = sum(not is_excipient(fold_tr(item)) for item in composition)
         if len(actives) >= 2 and len(covered) < len(actives) / 2 and non_excipients < len(actives):
             parts["composition"] = []
             hidden["composition"] = "partial_list"
-    if parts["composition"] and all(_is_excipient(fold_tr(item)) for item in parts["composition"]):
+    if parts["composition"] and all(is_excipient(fold_tr(item)) for item in parts["composition"]):
         parts["excipients"], parts["composition"] = parts["composition"], []
     # Блок с частью длиннее UNIT_MAX_CHARS не показывается: без неё он неполный, а выглядел бы полным.
     hidden.update({kind: "too_long" for kind, items in parts.items() if any(len(item) > UNIT_MAX_CHARS for item in items)})
@@ -839,8 +1051,12 @@ LINE_PROBLEMS = (
 SOURCE_PROBLEMS = ("age_suspicious", "dose_suspicious")
 
 
-def _translate(units: list[str], llm) -> tuple[dict, dict, dict]:
-    """Перевод частей моделью с подсказками словаря и проверками ``line_problems``."""
+def _translate(
+    units: list[str], llm, language: str = "tr", names: frozenset = frozenset()
+) -> tuple[dict, dict, dict]:
+    """Перевод частей моделью с подсказками словаря и проверками ``line_problems``.
+
+    ``names`` — компоненты состава английского источника: в EN они остаются словами источника."""
     # Только вещества: у описательных слов варианты через «/» («кора / кожура») модель переносила в перевод.
     hints = {
         # Первый вариант: «фолиевая кислота / фолат» модель переносила в перевод целиком (пилот 3).
@@ -851,7 +1067,7 @@ def _translate(units: list[str], llm) -> tuple[dict, dict, dict]:
         for key in supplement_glossary.found_terms(unit)
         if supplement_glossary.GLOSSARY[key][2] == supplement_glossary.S
     }
-    system_prompt = LINE_SYSTEM_PROMPT + (
+    system_prompt = (LINE_SYSTEM_PROMPT_EN if language == "en" else LINE_SYSTEM_PROMPT) + (
         f"\nСловарь — переводи эти слова только так: {json.dumps(hints, ensure_ascii=False)}" if hints else ""
     )
     requests = [[unit] for unit in units if len(unit.split()) <= SHORT_UNIT_WORDS]
@@ -869,7 +1085,9 @@ def _translate(units: list[str], llm) -> tuple[dict, dict, dict]:
         rejected.update(request_rejected)
         medicine_memory._add_usage(usage, request_usage)
     for unit, values in list(accepted.items()):
-        problems = line_problems(unit, values["ru"], values["en"])
+        if unit in names:
+            values["en"] = unit
+        problems = line_problems(unit, values["ru"], values["en"], language)
         if problems:
             rejected[unit] = problems
             del accepted[unit]
@@ -903,7 +1121,7 @@ def _remember(accepted: dict[str, dict[str, str]], log, replace: frozenset = fro
 # Оборванная фраза («Hamile ve emziren kadınlar,»): блок с ней не показывается, лучше без блока, чем неполный.
 # Оборванный компонент «Kalsiyum L-Askorbat, Hidroksi» (OSENDE 7992, пилот 5 на проде) — тоже: на карточке было
 # «Состав: Кальций L-аскорбат, Гидрокси.».
-_FRAGMENT_RE = re.compile(r"(?:,|\b(?:ve|veya|ile|ya da))$|^(?:hidroksi|metil|etil|propil|karboksi|poli)$")
+_FRAGMENT_RE = re.compile(r"(?:,|\b(?:ve|veya|ile|ya da|and|or|with))$|^(?:hidroksi|metil|etil|propil|karboksi|poli)$")
 
 
 def translate_blocks(sections: dict[str, str], llm, log=None) -> tuple[SupplementBlocks, dict[str, Any]]:
@@ -913,6 +1131,10 @@ def translate_blocks(sections: dict[str, str], llm, log=None) -> tuple[Supplemen
     карточек и ручные правки; ``log`` — лог карточки, с ним сохраняются новые переводы.
     """
     parts, hidden = _section_parts(sections)
+    language = source_language(sections)
+    names = frozenset(
+        unit for kind in ("composition", "excipients") for unit in parts.get(kind, []) if language == "en"
+    )
     blocks = SupplementBlocks(parts=parts)
     units = list(dict.fromkeys(unit for items in blocks.parts.values() for unit in items))
     fragments = [unit for unit in units if _FRAGMENT_RE.search(fold_tr(unit))]
@@ -926,7 +1148,7 @@ def translate_blocks(sections: dict[str, str], llm, log=None) -> tuple[Supplemen
     # иначе снова попадали на карточки). Ручная правка (без лога) — источник правды, её не проверяем.
     bad_memory = {
         unit: problems for unit in found if not _LATIN_STRAIN_RE.match(fold_tr(unit))
-        for problems in [line_problems(unit, found[unit]["ru"], found[unit]["en"])] if problems
+        for problems in [line_problems(unit, found[unit]["ru"], found[unit]["en"], language)] if problems
     }
     if bad_memory:
         manual = set(AITranslationMemory.objects.filter(
@@ -944,12 +1166,12 @@ def translate_blocks(sections: dict[str, str], llm, log=None) -> tuple[Supplemen
     usage: dict[str, Any] = {"tokens": {}, "cost_usd": 0.0, "processing_time_ms": 0}
     rejected: dict[str, list[str]] = {}
     if missing and llm is not None:
-        accepted, rejected, usage = _translate(missing, llm)
+        accepted, rejected, usage = _translate(missing, llm, language, names)
         # Отказ своих проверок — один повтор: в пилоте 05.11.2026 модель вернула английский вместо русского
         # сразу для 10 компонентов одного запроса.
         retry = [unit for unit, reasons in rejected.items() if set(reasons) & set(LINE_PROBLEMS)]
         if retry:
-            accepted_again, rejected_again, usage_again = _translate(retry, llm)
+            accepted_again, rejected_again, usage_again = _translate(retry, llm, language, names)
             accepted.update(accepted_again)
             rejected = {unit: reasons for unit, reasons in {**rejected, **rejected_again}.items() if unit not in accepted}
             medicine_memory._add_usage(usage, usage_again)
