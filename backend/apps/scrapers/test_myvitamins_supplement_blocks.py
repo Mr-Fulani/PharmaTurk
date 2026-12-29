@@ -316,6 +316,19 @@ def test_english_card_keeps_substance_names_and_rewords_label_phrases(cards):
 
 
 @pytest.mark.django_db
+def test_components_start_with_a_lowercase_letter_in_the_list(cards):
+    """Пилот 29.12.2026: модель писала компоненты с заглавной — «Состав: Оболочка капсулы (…), Витамин D3»."""
+    capitalised = {**TRANSLATIONS, "Vitamin D3": "Витамин D3", "Creapure® (Creatine Monohydrate)": "Creapure® (моногидрат креатина)",
+                   "Capsule Shell (Beef Gelatine, Glycerine)": "Оболочка капсулы (говяжий желатин, глицерин)",
+                   STORE: "Хранить в прохладном сухом месте, вдали от прямых солнечных лучей."}
+
+    blocks, _usage = sm.translate_blocks(_sections(cards["11041122"]), _translator(capitalised))
+
+    assert blocks.ru["composition"] == ["оболочка капсулы (говяжий желатин, глицерин)", "витамин D3"]
+    assert blocks.ru["storage"][0].startswith("Хранить")  # фразы этикетки — как есть
+
+
+@pytest.mark.django_db
 def test_second_card_takes_repeated_lines_from_memory(cards):
     sm.translate_blocks(_sections(cards["11338776"]), _translator())
     llm = _translator()
@@ -350,6 +363,19 @@ def test_second_card_takes_repeated_lines_from_memory(cards):
 )
 def test_english_line_checks_catch_bad_translations(source, ru, problem):
     assert problem in sm.line_problems(source, ru, source, language="en")
+
+
+def test_mistakes_of_the_real_model_pilot_are_caught():
+    """Пилот 29.12.2026 (Claude Haiku, 10 карточек): две ошибки, которые проверки пропустили."""
+    assert "ru_untranslated" in sm.line_problems(
+        "Colour (Beetroot Red)", "краситель (бетрувый красный)", "Colour (Beetroot Red)", language="en"
+    )
+    # В английской карточке «может содержать» стало «содержит».
+    assert "possibility_lost" in sm.line_problems(
+        "May contain Milk", "Может содержать молоко.", "Contains traces of milk.", language="en"
+    )
+    assert sm.line_problems("May contain Milk", "Может содержать молоко.", "May contain milk as well.", language="en") == []
+    assert "possibility_lost" in sm.LINE_PROBLEMS  # отказ по ней — повтор перевода
 
 
 @pytest.mark.parametrize("source", sorted(TRANSLATIONS))
