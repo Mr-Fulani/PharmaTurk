@@ -80,8 +80,13 @@ _PIECE_WORDS = {
     # Названия без турецкого источника — уже русские: «… 60 капсул», «… 90 таблеток» (очередь 03.11.2026).
     "капсула": "capsule", "капсулы": "capsule", "капсул": "capsule",
     "таблетка": "tablet", "таблетки": "tablet", "таблеток": "tablet", "саше": "sachet",
+    # Английский источник (Myvitamins, 28.12.2026): «90Capsules», «60gummies», «360Softgels», «20servings».
+    "capsule": "capsule", "capsules": "capsule", "softgels": "capsule", "tablets": "tablet",
+    "caplets": "tablet", "lozenges": "lozenge", "sachets": "sachet", "serving": "serving", "servings": "serving",
 }
-_VOLUME_WORDS = {"ml": ("мл", "ml"), "g": ("г", "g"), "gr": ("г", "g"), "gram": ("г", "g"), "mg": ("мг", "mg")}
+_VOLUME_WORDS = {
+    "ml": ("мл", "ml"), "g": ("г", "g"), "gr": ("г", "g"), "gram": ("г", "g"), "mg": ("мг", "mg"), "kg": ("кг", "kg"),
+}
 # Признак формы у штучной фасовки: «20 шипучих таблеток», «60 мягких капсул».
 _PIECE_MODIFIERS = (
     ("efervesan", "tablet", "шипучих", "effervescent"),
@@ -95,17 +100,20 @@ _PIECE_MODIFIERS = (
     ("yumusak", "capsule", "мягких", "soft"),
     ("softjel", "capsule", "мягких", "soft"),
     ("softgel", "capsule", "мягких", "soft"),
+    ("softgels", "capsule", "мягких", "soft"),
 )
 # Тара после фасовки не пишется: «150 ml şişe» → «150 мл», «30 kapsül/blister» → «30 капсул».
 _CONTAINERS = (
     r"(?:hdpe\s+)?(?:sise|blister|kutu|kavanoz|tup|poset|flakon|ampul|cay|stick|sase|tablet|kapsul|kasik|"
-    r"damla|toz|granul|pastil|bar|sprey|jel)"
+    r"damla|toz|granul|pastil|bar|sprey|jel|powder|liquid|drops|spray)"
 )
 # Форма у фасовки по объёму/массе: «300 g toz» → «порошок», «30 ml damla» → «капли».
 _VOLUME_FORMS = {
     "toz": ("порошок", "powder"), "granul": ("гранулы", "granules"), "damla": ("капли", "drops"),
     "sprey": ("спрей", "spray"), "jel": ("гель", "gel"), "bar": ("батончик", "bar"),
     "pastil": ("пастилки", "lozenges"),
+    "powder": ("порошок", "powder"), "liquid": ("жидкость", "liquid"), "drops": ("капли", "drops"),
+    "spray": ("спрей", "spray"),
 }
 _NUMBER = r"\d+(?:[.,]\d+)?"
 _PACK_RE = re.compile(
@@ -1082,18 +1090,38 @@ _SEO_TEXTS = {
 }
 
 
+# Товар не из Турции: страна в SEO не упоминается (решение владельца 28.12.2026, Myvitamins).
+_SEO_TEXTS_NO_COUNTRY = {
+    "ru": {"buy": " — купить", "turkey": "", "keyword_turkey": ""},
+    "en": {"buy": " — buy online", "turkey": "", "keyword_turkey": ""},
+}
+
+
+def ships_from_turkey(input_data: dict) -> bool:
+    """«из Турции» в SEO — только у товара из Турции.
+
+    Парсер источника из другой страны отдаёт ``attributes["origin_country_code"]``
+    (Myvitamins — «GB»); без этого атрибута товар турецкий, как весь остальной каталог.
+    """
+    attrs = input_data.get("attributes") if isinstance(input_data.get("attributes"), dict) else {}
+    return str(attrs.get("origin_country_code") or "TR").strip().upper() == "TR"
+
+
 def build_seo(
     brand: str, brand_ru: str, product: dict[str, str], pack: Optional[Pack], *, baby_food: bool = False,
-    usage: bool = False,
+    usage: bool = False, from_turkey: bool = True,
 ) -> dict[str, dict[str, Any]]:
     """SEO title (≤70), description (≤160) и keywords БАДа из частей названия.
 
-    Бренд — как его ищут (``supplement_brands``); ``usage`` — на карточке есть «Способ применения».
+    Бренд — как его ищут (``supplement_brands``); ``usage`` — на карточке есть «Способ применения»;
+    ``from_turkey=False`` — страна не упоминается («… — купить» вместо «… — купить из Турции»).
     """
     brand, brand_ru, brand_for_ru = map(latin_tr, supplement_brands.seo_brand(brand, brand_ru))
     result = {}
     for locale in ("ru", "en"):
         texts = dict(_SEO_TEXTS[locale])
+        if not from_turkey:
+            texts.update(_SEO_TEXTS_NO_COUNTRY[locale])
         if baby_food:
             texts["supplement"] = texts["baby"]
         core = str(product.get(locale) or "").strip()
@@ -1691,8 +1719,10 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
         )
         _add_usage(result, judge)
     serving = answer.get("serving") if isinstance(answer.get("serving"), dict) else {}
+    from_turkey = ships_from_turkey(input_data)
     seo = build_seo(
-        title_brand, brand_ru, product_text, pack, baby_food=baby_food, usage=has_usage_paragraph(memory_texts["ru"])
+        title_brand, brand_ru, product_text, pack, baby_food=baby_food, usage=has_usage_paragraph(memory_texts["ru"]),
+        from_turkey=from_turkey,
     )
 
     content: dict[str, Any] = {}
@@ -1722,6 +1752,8 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
             "brand_ru_source": "memory" if known_brand_ru else ("llm" if brand_ru else ""),
             "brand_ru_rejected": "" if brand_ru else str(answer.get("brand_ru") or "")[:80],
             "baby_food": baby_food,
+            # Для пересборки SEO из лога (supplement_seo_refresh): страна в SEO только у товара из Турции.
+            "from_turkey": from_turkey,
             "pack": {"ru": pack.ru, "en": pack.en} if pack else None,
             "product": product_text,
             "source_sections": sorted(sections),
