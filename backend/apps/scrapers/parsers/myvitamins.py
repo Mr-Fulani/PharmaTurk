@@ -20,6 +20,12 @@ Information, Ingredients, Product Details) — то, что видит поку�
 обработка БАДов. Наборы («Bundle»), «собери свой набор»,
 подписки и товары без выбора фасовки (цифровые гиды) не загружаются — это пропуск, не ошибка.
 
+Текст магазина (описание, польза, применение, состав) на витрину не попадает (решение
+владельца 29.12.2026: «тексты свои, фото магазина»): он лежит только в
+``attributes["source_tabs"]``, которые читает обработка БАДов и не отдаёт публичный API.
+Описание карточки до обработки — короткий текст из фактов: название, вариант (вкус), фасовка,
+вещества и количество на порцию из таблицы.
+
 Вежливый режим: один поток, не чаще запроса в 2,5 с, честное имя робота, без прокси.
 403 или проверка Cloudflare — остановка без повторов; 429/503 — ожидание.
 robots.txt закрывает ``search=``, ``sortBy=``, ``facetFilters=``, корзину и оформление —
@@ -110,6 +116,70 @@ def main_pack(amount: str) -> str:
     """
     parts = [part for part in _AMOUNT_SPLIT_RE.split(clean_text(amount)) if part]
     return next((part for part in parts if not _SERVINGS_RE.match(part)), parts[0] if parts else "")
+
+
+_AMOUNT_RE = re.compile(
+    r"^<?\s*\d[\d.,]*\s*(?:mg|mcg|µg|μg|ug|g|kg|iu|ml|kcal|kj|billion(?:\s*cfu)?|cfu)\b", re.IGNORECASE
+)
+
+
+_TABLE_HEADER_RE = re.compile(r"serving|per 100|reference intake|typical values|nrv", re.IGNORECASE)
+_MACRO_ROW_RE = re.compile(
+    r"^(?:energy|(?:total )?fat|of which\b.*|carbohydrates?|fibre|fiber|protein|salt|sugars?)$", re.IGNORECASE
+)
+
+
+def nutrition_facts(table_text: str) -> Tuple[str, List[Dict[str, str]]]:
+    """Таблица «на порцию» (строки с ячейками через « — ») → (порция, [{name, amount}]).
+
+    Колонка порции определяется по строке заголовков: «Per Daily Serving — 1 Capsule — %RI»,
+    «Typical Values — 1 Sachet (4.6g) — %RI», «0g — Per 100g — Per Serving» (тут порция — третья
+    колонка, а не «на 100 г»). Нет заголовков или есть только «на 100 г» — фактов нет: чужую
+    колонку за порцию не выдаём. Берутся строки «вещество — количество с единицей»; если есть
+    вещества, строки пищевой ценности (энергия, жиры, белки, соль) не перечисляются.
+    """
+    column = None
+    serving = ""
+    rows: List[Dict[str, str]] = []
+    for line in str(table_text or "").split("\n"):
+        cells = [cell.strip() for cell in line.split(" — ")]
+        if len(cells) < 2:
+            continue
+        if column is None:
+            if not _TABLE_HEADER_RE.search(line) or _AMOUNT_RE.match(cells[1]):
+                continue
+            named = [i for i, cell in enumerate(cells) if i and "serving" in cell.lower() and "100" not in cell]
+            if named:
+                column = named[0]
+            elif not re.search(r"100|%", cells[1]):
+                column = 1
+            else:
+                return "", []
+            header = cells[column]
+            serving = "" if header.lower().startswith("per ") else header
+            continue
+        if len(cells) > column and cells[0] and _AMOUNT_RE.match(cells[column]):
+            if not any(row["name"] == cells[0] for row in rows):
+                rows.append({"name": cells[0], "amount": cells[column]})
+    actives = [row for row in rows if not _MACRO_ROW_RE.match(row["name"])]
+    return serving, actives or rows
+
+
+def facts_description(name: str, flavour: str, amount: str, serving: str, nutrition: List[Dict[str, str]]) -> str:
+    """Описание карточки до обработки: только факты, без фраз магазина."""
+    lines = [f"{name} — пищевая добавка."]
+    if flavour:
+        lines.append(f"Вариант: {flavour}.")
+    if amount:
+        # «90Capsules» → «90 Capsules»
+        spaced = re.sub(r"(?<=\d)(?=[A-Za-z])", " ", amount)
+        lines.append(f"Фасовка: {spaced}.")
+    if nutrition:
+        portion = f" ({serving})" if serving else ""
+        # «<0.1g» → «менее 0.1g»: знак «<» в описании страница приняла бы за начало тега.
+        facts = "; ".join(f"{row['name']} — {row['amount'].replace('<', 'менее ').replace('  ', ' ')}" for row in nutrition)
+        lines.append(f"В порции{portion}: {facts}.")
+    return "\n".join(lines)
 
 
 def skip_reason(master: Dict[str, Any], slug: str) -> str:
@@ -587,7 +657,11 @@ class MyvitaminsParser(BaseScraper):
 
         barcode = re.sub(r"\D", "", str(row.get("barcode") or ""))
         barcode = barcode if len(barcode) in (8, 12, 13, 14) else ""
-        description = texts.get("synopsis") or benefits or details or ingredients or name
+        serving, nutrition = nutrition_facts(texts.get("nutritionalinfo", ""))
+        description = facts_description(
+            " ".join(part for part in (lead, title) if part), options.get("Flavour", ""), options.get("Amount", ""),
+            serving, nutrition,
+        )
         return ScrapedProduct(
             name=name[:255],
             description=description,
@@ -611,6 +685,8 @@ class MyvitaminsParser(BaseScraper):
                 "myvitamins_group_title": title,
                 "myvitamins_variant_title": clean_text(str(row.get("title") or "")),
                 "options": options,
+                "serving": serving,
+                "nutrition_per_serving": nutrition,
                 "pack": options.get("Amount", ""),
                 "flavour": options.get("Flavour", ""),
                 "range": clean_text(range_match.group(1)) if range_match else "",

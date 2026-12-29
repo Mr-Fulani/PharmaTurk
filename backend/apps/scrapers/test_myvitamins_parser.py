@@ -36,8 +36,10 @@ from apps.scrapers.parsers.myvitamins import (
     SKIP_SUBSCRIPTION,
     MyvitaminsFormatError,
     MyvitaminsParser,
+    facts_description,
     html_to_text,
     main_pack,
+    nutrition_facts,
     skip_reason,
 )
 from apps.scrapers.parsers.registry import get_parser
@@ -180,7 +182,15 @@ def test_texts_go_to_source_tabs_and_description_is_not_empty():
     assert "Collagen — 400.0mg — -" in info
     assert "COLLAGEN FOOD SUPPLEMENT CAPSULES." in info
     assert tabs["product_info"]["url"] == product.url
-    assert product.description.startswith("What Are Myvitamins Collagen Capsules?")
+    # Текст магазина остаётся только в source_tabs; описание карточки — факты (решение владельца 29.12.2026).
+    assert "What Are Myvitamins Collagen Capsules?" in info
+    assert product.description == (
+        "Myvitamins Collagen Capsules — пищевая добавка.\n"
+        "Фасовка: 90 Capsules.\n"
+        "В порции (1 Capsule): Collagen — 400.0mg."
+    )
+    assert product.attributes["nutrition_per_serving"] == [{"name": "Collagen", "amount": "400.0mg"}]
+    assert product.attributes["serving"] == "1 Capsule"
     assert "<" not in info and "&nbsp;" not in info
 
 
@@ -339,6 +349,66 @@ def test_pack_page_showing_another_pack_is_a_format_error():
 
     with pytest.raises(MyvitaminsFormatError):
         parser.parse_product_detail(SITE + COLLAGEN)
+
+
+def _store_sentences(product):
+    """Фразы магазина из собранных разделов: строки от пяти слов, кроме строк таблицы."""
+    lines = []
+    for tab in product.attributes["source_tabs"].values():
+        lines += [line.strip() for line in tab["text"].split("\n")]
+    return [line for line in lines if len(line.split()) >= 5 and " — " not in line]
+
+
+@pytest.mark.parametrize("path", [COLLAGEN, HYDRATE, D3, GUMMIES, BERBERINE, CREAPURE, MARINE])
+def test_description_before_processing_has_no_store_sentences(path):
+    for product in _parser().parse_product_detail(SITE + path):
+        sentences = _store_sentences(product)
+        assert len(sentences) >= 2
+        assert product.description.strip() and "<" not in product.description
+        assert not [sentence for sentence in sentences if sentence in product.description]
+        assert product.description.startswith(f"{product.brand} ") and "пищевая добавка" in product.description
+
+
+def test_facts_description_variant_pack_and_actives_without_macros():
+    product = _parser().parse_product_detail(SITE + HYDRATE)[0]
+
+    assert product.description == (
+        "Myvitamins Hydrate | Electrolyte Powder — пищевая добавка.\n"
+        "Вариант: Summer Berries.\n"
+        "Фасовка: 90 G - 20 servings.\n"
+        "В порции (1 Sachet (4.6g)): Biotin — 1000μg; Chloride — 499mg; Magnesium — 100.0mg; Potassium — 210.0mg; "
+        "Sodium — 250mg; Zinc — 10.0mg; Sodium Hyaluronate — 120.0mg; Bamboo Extract — 65.0mg; Vitamin C — 80mg."
+    )
+
+
+def test_card_without_a_table_still_has_a_description():
+    product = _parser().parse_product_detail(SITE + BERBERINE)[0]
+
+    assert product.description == "Myprotein Berberine Capsules — пищевая добавка.\nФасовка: 30 CAPSULES, 30 servings."
+    assert product.attributes["nutrition_per_serving"] == []
+
+
+def test_nutrition_takes_the_serving_column_not_per_100g():
+    """Морской коллаген: колонки «Per 100g» и «Per Serving» — в описание идёт порция (белок 9 г, а не 90 г)."""
+    product = _parser().parse_product_detail(SITE + MARINE)[0]
+
+    assert {"name": "Protein", "amount": "9g"} in product.attributes["nutrition_per_serving"]
+    assert "Protein — 9g" in product.description and "90g" not in product.description
+    assert "Fat — менее 0.1g" in product.description and "<" not in product.description
+
+
+def test_nutrition_facts_rules():
+    assert nutrition_facts("Per Daily Serving — 1 Capsule — %Reference Intake*\nCollagen — 400.0mg — -\n* NRV") == (
+        "1 Capsule", [{"name": "Collagen", "amount": "400.0mg"}],
+    )
+    # Есть вещества — пищевая ценность не перечисляется; повтор строки не дублируется.
+    table = "Typical Values — Per Daily Serving — %RI\nEnergy — 17kJ — -\nZinc — 10mg — 100\nZinc — 10mg — 100"
+    assert nutrition_facts(table) == ("", [{"name": "Zinc", "amount": "10mg"}])
+    # Только «на 100 г» или таблица без заголовков — фактов нет: чужую колонку за порцию не выдаём.
+    assert nutrition_facts("Typical Values — Per 100g\nProtein — 90g") == ("", [])
+    assert nutrition_facts("Protein — 90g — 9g") == ("", [])
+    assert nutrition_facts("") == ("", [])
+    assert facts_description("X Zinc", "", "", "", []) == "X Zinc — пищевая добавка."
 
 
 def test_html_to_text_keeps_table_rows_together():
@@ -643,6 +713,40 @@ def test_service_saves_each_pack_as_a_supplement_in_pounds(supplements_session):
     assert big.slug != small.slug
     tabs = big.external_data["attributes"]["source_tabs"]
     assert set(tabs) == {"product_info", "supplement_indications", "ingredients"}
+
+
+def test_public_api_shows_facts_not_store_text_before_processing(supplements_session):
+    """До обработки карточка видна, но в ответах публичного API нет ни одной фразы магазина."""
+    from rest_framework.test import APIClient
+
+    from apps.catalog.models import SupplementProduct
+
+    session, service = supplements_session
+    scraped = _parser().parse_product_detail(SITE + COLLAGEN)
+    service._process_scraped_products(session, scraped)
+    product = Product.objects.get(external_id="myvitamins-11338776")
+    supplement = SupplementProduct.objects.get(base_product=product)
+    sentences = _store_sentences(scraped[0]) + ["hydrolysed form of collagen", "glue that holds us together"]
+    client = APIClient()
+
+    for url in (
+        f"/api/catalog/supplements/products/{supplement.slug}",
+        "/api/catalog/supplements/products",
+        f"/api/catalog/products/{product.slug}",
+        "/api/catalog/products",
+        f"/api/catalog/products/resolve/{product.slug}",
+    ):
+        response = client.get(url)
+        body = response.content.decode("utf-8")
+        assert response.status_code == 200, url
+        assert "Myvitamins Collagen Capsules" in body, url
+        assert not [sentence for sentence in sentences if sentence in body], url
+        assert "source_tabs" not in body, url
+    detail = client.get(f"/api/catalog/supplements/products/{supplement.slug}").json()
+    assert detail["description"].startswith("Myvitamins Collagen Capsules — пищевая добавка.")
+    assert "Collagen — 400.0mg" in detail["description"]
+    # Текст магазина сохранён для обработки БАДов, наружу не отдаётся.
+    assert "hydrolysed form of collagen" in product.external_data["attributes"]["source_tabs"]["product_info"]["text"]
 
 
 def test_unchanged_rescrape_updates_nothing(supplements_session):
