@@ -20,12 +20,12 @@ from apps.ai.services.result_applier import AIResultApplier
 from apps.ai.tests.test_supplement_memory import INGREDIENTS as TURKISH_INGREDIENTS
 from apps.ai.tests.test_supplement_memory import PRODUCT_INFO as TURKISH_PRODUCT_INFO
 from apps.catalog.models import Product
-from apps.scrapers.test_myvitamins_supplement_processing import (  # noqa: F401 — фикстуры pytest
-    ANSWER,
-    REAL_CARDS,
-    cards,
-    supplements_session,
-)
+from apps.scrapers import test_myvitamins_supplement_processing as processing
+from apps.scrapers.test_myvitamins_supplement_processing import ANSWER, REAL_CARDS
+
+# Фикстуры pytest соседнего файла: десять карточек из сохранённых страниц и задача сбора с деревом разделов.
+cards = processing.cards
+supplements_session = processing.supplements_session
 
 DO_NOT_EXCEED = "Do not exceed the stated recommended daily dose."
 NOT_A_SUBSTITUTE = (
