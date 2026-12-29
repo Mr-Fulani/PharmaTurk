@@ -292,22 +292,27 @@ def test_blocks_of_a_real_card_are_translated_from_english(cards, sku):
     assert sorted(blocks.ru) == sorted(EXPECTED[sku])
     for kind, items in EXPECTED[sku].items():
         assert blocks.ru[kind] == [TRANSLATIONS[item] for item in items]
-        # Английская карточка — слова источника, а не обратный перевод модели.
-        assert blocks.en[kind] == items
 
 
 @pytest.mark.django_db
-def test_english_side_is_the_source_line_whatever_the_model_returns(cards):
+def test_english_card_keeps_substance_names_and_rewords_label_phrases(cards):
+    """Тексты свои, не копия магазина: вещества в EN — как в источнике (факты), фразы — словами модели."""
     shell = "Capsule Shell (Beef Gelatine, Glycerine)"
-    llm = _translator(english={
-        shell: "Capsule shell (beef gelatin, glycerin)", STORE: "Store in a cool and dry place, away from sunlight.",
-    })
+    own_words = {
+        shell: "Capsule shell (beef gelatin, glycerin)",
+        STORE: "Keep in a cool and dry place, away from direct sunlight.",
+        DO_NOT_EXCEED: "Do not take more than the recommended daily amount.",
+    }
 
-    blocks, _usage = sm.translate_blocks(_sections(cards["11041122"]), llm)
+    blocks, _usage = sm.translate_blocks(_sections(cards["11041122"]), _translator(english=own_words))
 
     assert blocks.en["composition"] == [shell, "Vitamin D3"]
-    assert blocks.en["storage"] == [STORE]
-    assert AITranslationMemory.objects.get(namespace=sm.LINE_NAMESPACE, source_text=shell).en_text == shell
+    assert blocks.en["storage"] == [own_words[STORE]]
+    assert blocks.en["warnings"][0] == own_words[DO_NOT_EXCEED]
+    memory = AITranslationMemory.objects.filter(namespace=sm.LINE_NAMESPACE)
+    assert memory.get(source_text=shell).en_text == shell
+    assert memory.get(source_text=STORE).en_text == own_words[STORE]
+    assert "не дословная копия" in sm.LINE_SYSTEM_PROMPT_EN
 
 
 @pytest.mark.django_db

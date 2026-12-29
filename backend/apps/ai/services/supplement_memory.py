@@ -15,8 +15,8 @@ namespace ``supplement_line``.
 только если переведены все его части.
 
 Источник на английском (язык — по тексту разделов, ``source_language``) разбирается отдельно: подписи
-«Ingredients:», «Suggested Use:», свой промпт переводчика и свои проверки перевода; в английскую
-карточку идёт сама строка источника.
+«Ingredients:», «Suggested Use:», свой промпт переводчика и свои проверки перевода; в английской
+карточке названия веществ — как в источнике, фразы этикетки — своими словами, не копией магазина.
 """
 
 from __future__ import annotations
@@ -66,11 +66,12 @@ LINE_SYSTEM_PROMPT = (
     "латиницей; других английских слов в русском переводе нет. Ответ — строго JSON."
 )
 
-# Источник на английском (определяется по тексту разделов, ``source_language``): в EN карточки идёт сама строка
-# источника, модель переводит только на русский.
+# Источник на английском (определяется по тексту разделов, ``source_language``). Тексты карточки — свои, не копия
+# магазина (решение владельца 29.12.2026): названия веществ в EN остаются как в источнике (это факты), а фразы
+# этикетки модель передаёт по-английски своими словами.
 LINE_SYSTEM_PROMPT_EN = (
     "Ты переводчик этикеток биологически активных добавок (БАД). Переводи с английского на русский "
-    "компоненты состава и строки этикетки: способ применения, предупреждения, условия хранения. Каждый "
+    "(поле ru) компоненты состава и строки этикетки: способ применения, предупреждения, условия хранения. Каждый "
     "элемент переводи полностью и отдельно: не сокращай, не пересказывай, не объединяй и ничего не добавляй. "
     "Сохраняй каждое число, единицу, процент и код пищевой добавки (E 551). Русский — естественный язык "
     "этикетки: «Do not exceed the stated recommended daily dose» = «Не превышайте рекомендуемую суточную дозу», "
@@ -82,7 +83,8 @@ LINE_SYSTEM_PROMPT_EN = (
     "мг, мкг, г, мл, МЕ, КОЕ («500ml» = «500 мл»), десятичная запятая («4.6g» = «4,6 г»), проценты — «75 %». "
     "Числа пиши цифрами: «one capsule» = «1 капсула». Латиницей остаются только торговые названия со знаком ® "
     "или ™ («Creapure®») и латинские названия растений и бактерий (Bambusa vulgaris); других английских слов "
-    "в русском переводе нет. В поле en верни исходную строку без изменений. Ответ — строго JSON."
+    "в русском переводе нет. Поле en: компонент состава — как в источнике; фразу этикетки передай по-английски "
+    "своими словами — тот же смысл, те же числа и запреты, но не дословная копия строки. Ответ — строго JSON."
 )
 
 # Подписи разделов на странице БАДа (``fold_tr``, без двоеточия). Подпись другого
@@ -387,7 +389,7 @@ _EN_WITH_FOOD_RE = re.compile(r"\bwith (?:a |your )?(?:food|meals?)\b|\bat mealt
 _EN_SOURCE_NEGATION_RE = re.compile(r"\b(?:not|never|no|avoid|cannot)\b|n't")
 
 
-def _english_line_problems(source: str, ru: str) -> list[str]:
+def _english_line_problems(source: str, ru: str, en: str) -> list[str]:
     """Проверки перевода строки с английского: те же причины, что у турецкого источника."""
     problems = []
     low = source.lower()
@@ -402,7 +404,7 @@ def _english_line_problems(source: str, ru: str) -> list[str]:
     ):
         problems.append("ru_untranslated")
     problems.extend(_ru_form_problems(ru))
-    if _EN_SOURCE_NEGATION_RE.search(low) and not _negated(ru, source):
+    if _EN_SOURCE_NEGATION_RE.search(low) and not _negated(ru, en):
         problems.append("negation_lost")
     with_food, empty = _EN_WITH_FOOD_RE.search(low), "empty stomach" in low
     ru_low = ru.lower()
@@ -421,7 +423,7 @@ def _english_line_problems(source: str, ru: str) -> list[str]:
 def line_problems(source: str, ru: str, en: str, language: str = "tr") -> list[str]:
     """Причины не принимать перевод части сверх проверок абзацев лекарств. ``language`` — язык источника."""
     if language == "en":
-        return _english_line_problems(source, ru)
+        return _english_line_problems(source, ru, en)
     problems = []
     # Вещество словаря переведено иначе: «Rezene» — «укроп», «Mine Çiçeği» — «мята» (пилот 05.11.2026).
     missing = supplement_glossary.missing_terms(source, ru, en)
@@ -1049,8 +1051,12 @@ LINE_PROBLEMS = (
 SOURCE_PROBLEMS = ("age_suspicious", "dose_suspicious")
 
 
-def _translate(units: list[str], llm, language: str = "tr") -> tuple[dict, dict, dict]:
-    """Перевод частей моделью с подсказками словаря и проверками ``line_problems``."""
+def _translate(
+    units: list[str], llm, language: str = "tr", names: frozenset = frozenset()
+) -> tuple[dict, dict, dict]:
+    """Перевод частей моделью с подсказками словаря и проверками ``line_problems``.
+
+    ``names`` — компоненты состава английского источника: в EN они остаются словами источника."""
     # Только вещества: у описательных слов варианты через «/» («кора / кожура») модель переносила в перевод.
     hints = {
         # Первый вариант: «фолиевая кислота / фолат» модель переносила в перевод целиком (пилот 3).
@@ -1079,8 +1085,7 @@ def _translate(units: list[str], llm, language: str = "tr") -> tuple[dict, dict,
         rejected.update(request_rejected)
         medicine_memory._add_usage(usage, request_usage)
     for unit, values in list(accepted.items()):
-        if language == "en":
-            # Английская карточка — слова источника, а не то, что вернула модель.
+        if unit in names:
             values["en"] = unit
         problems = line_problems(unit, values["ru"], values["en"], language)
         if problems:
@@ -1127,6 +1132,9 @@ def translate_blocks(sections: dict[str, str], llm, log=None) -> tuple[Supplemen
     """
     parts, hidden = _section_parts(sections)
     language = source_language(sections)
+    names = frozenset(
+        unit for kind in ("composition", "excipients") for unit in parts.get(kind, []) if language == "en"
+    )
     blocks = SupplementBlocks(parts=parts)
     units = list(dict.fromkeys(unit for items in blocks.parts.values() for unit in items))
     fragments = [unit for unit in units if _FRAGMENT_RE.search(fold_tr(unit))]
@@ -1158,12 +1166,12 @@ def translate_blocks(sections: dict[str, str], llm, log=None) -> tuple[Supplemen
     usage: dict[str, Any] = {"tokens": {}, "cost_usd": 0.0, "processing_time_ms": 0}
     rejected: dict[str, list[str]] = {}
     if missing and llm is not None:
-        accepted, rejected, usage = _translate(missing, llm, language)
+        accepted, rejected, usage = _translate(missing, llm, language, names)
         # Отказ своих проверок — один повтор: в пилоте 05.11.2026 модель вернула английский вместо русского
         # сразу для 10 компонентов одного запроса.
         retry = [unit for unit, reasons in rejected.items() if set(reasons) & set(LINE_PROBLEMS)]
         if retry:
-            accepted_again, rejected_again, usage_again = _translate(retry, llm, language)
+            accepted_again, rejected_again, usage_again = _translate(retry, llm, language, names)
             accepted.update(accepted_again)
             rejected = {unit: reasons for unit, reasons in {**rejected, **rejected_again}.items() if unit not in accepted}
             medicine_memory._add_usage(usage, usage_again)
