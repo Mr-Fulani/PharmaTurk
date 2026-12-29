@@ -35,7 +35,7 @@ class Command(BaseCommand):
             # Обрабатываем основные валюты
             for currency_data in data['Valute'].values():
                 code = currency_data['CharCode']
-                if code in ['USD', 'EUR', 'TRY', 'KZT']:
+                if code in ['USD', 'EUR', 'TRY', 'KZT', 'GBP']:
                     value = Decimal(str(currency_data['Value'])) / Decimal(str(currency_data['Nominal']))
                     
                     # Сохраняем курс к рублю
@@ -102,7 +102,7 @@ class Command(BaseCommand):
                 title = item.find('title').text
                 description = item.find('description').text
                 
-                if title in ['USD', 'EUR', 'RUB', 'TRY']:
+                if title in ['USD', 'EUR', 'RUB', 'TRY', 'GBP']:
                     rate = Decimal(str(description))
                     
                     # Сохраняем курс к тенге

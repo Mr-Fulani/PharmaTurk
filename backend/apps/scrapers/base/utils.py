@@ -116,7 +116,7 @@ def extract_currency(price_str: str) -> str:
         price_str: Строка с ценой
         
     Returns:
-        Код валюты (RUB, USD, EUR, TRY)
+        Код валюты (RUB, USD, EUR, GBP, TRY)
     """
     if not price_str:
         return "RUB"
@@ -132,6 +132,8 @@ def extract_currency(price_str: str) -> str:
         'USD': 'USD',
         '€': 'EUR',
         'EUR': 'EUR',
+        '£': 'GBP',
+        'GBP': 'GBP',
         '₺': 'TRY',
         'TL': 'TRY',
         'TRY': 'TRY',

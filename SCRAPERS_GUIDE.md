@@ -316,6 +316,7 @@ clean_text("<b>Название</b> товара\n\n ")  # → "Название
 normalize_price("1 290 руб.")             # → 1290.0
 extract_currency("1 290 руб.")            # → "RUB"
 extract_currency("$19.99")               # → "USD"
+extract_currency("£8.00")                # → "GBP"
 ```
 
 ### 4.4. Авточепочка задач и флаг `SUPPORTS_PAGE_CHUNKING`
