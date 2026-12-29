@@ -12,6 +12,8 @@
     медикамента, форма которого на ней есть (services/medicine_groups.py).
   - shipping_rates: {валюта: сумма} | None — доставка 5 USD в валютах цены для
     OfferShippingDetails (см. build_shipping_rates); у мебели, лекарств и услуг None.
+  - origin_country_code: str — страна, из которой товар едет: «TR» у всего каталога, «GB» у
+    Myvitamins (см. build_origin_country_code); не «TR» — страница не пишет «из Турции».
   - redirect_permanent: bool — false, когда canonical_path ведёт со скрытого дубля на
     показанный (шаг 5): фронт отдаёт временный редирект, а не 301.
   - redirect_active_variant_slug: str — цвет показанной карточки для такого редиректа.
@@ -403,6 +405,23 @@ def build_shipping_rates(product_type: str) -> dict[str, str] | None:
     return rates or None
 
 
+def build_origin_country_code(slug: str) -> str:
+    """Страна, из которой товар едет к покупателю: «TR», если парсер не сказал иного.
+
+    Парсер источника из другой страны отдаёт ``attributes["origin_country_code"]``
+    (Myvitamins — «GB»), он лежит в ``Product.external_data``. Читается одной строкой по slug
+    и только здесь: условий на ``external_data`` в выборках нет (DEVELOPMENT_RULES §2.9).
+    """
+    from apps.catalog.models import Product
+
+    code = (
+        Product.objects.filter(slug=slug)
+        .values_list("external_data__attributes__origin_country_code", flat=True)
+        .first()
+    )
+    return (code if isinstance(code, str) else "").strip().upper() or "TR"
+
+
 def build_resolve_response(request: HttpRequest | DrfRequest, slug: str) -> Response:
     resolved = resolve_product_payload(request, slug)
     duplicate_variant_slug = None
@@ -437,6 +456,7 @@ def build_resolve_response(request: HttpRequest | DrfRequest, slug: str) -> Resp
             else None
         ),
         "shipping_rates": build_shipping_rates(product_type),
+        "origin_country_code": "TR" if product_type == "uslugi" else build_origin_country_code(str(slug_for_url)),
         "redirect_permanent": duplicate_variant_slug is None,
         "redirect_active_variant_slug": duplicate_variant_slug or "",
     }

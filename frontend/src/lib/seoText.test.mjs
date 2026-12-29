@@ -4,7 +4,7 @@ import test from 'node:test'
 
 import i18next from 'i18next'
 
-import { appendSentenceIfShort, buildCategoryDescription, fitTitle, limitTitle, productImageAlt, splitSeoText, truncateAtWord, withProductTitleSuffix } from './seoText.js'
+import { appendSentenceIfShort, buildCategoryDescription, fitTitle, limitTitle, mentionsTurkey, productImageAlt, shipsFromTurkey, splitSeoText, truncateAtWord, withProductTitleSuffix } from './seoText.js'
 
 test('short text is returned as is with collapsed whitespace', () => {
   assert.equal(truncateAtWord('  Аспирин   500  ', 200), 'Аспирин 500')
@@ -287,4 +287,47 @@ test('pages pick the service wording by product type, not by name', async () => 
   assert.match(productPage, /\.\.\.\(!isService && \{ availability \}\)/)
   assert.match(productPage, /og:type" content=\{isService \|\| isMedicine \? 'website' : 'product'\}/)
   assert.match(reviews, /const isService = productType === 'uslugi'/)
+})
+
+// Товар не из Турции (Myvitamins — Великобритания, решение владельца 28.12.2026): страна не упоминается
+test('страна товара: без кода и с «TR» — Турция, «GB» — нет', () => {
+  for (const code of [undefined, null, '', 'TR', 'tr', ' TR ']) assert.equal(shipsFromTurkey(code), true, String(code))
+  for (const code of ['GB', 'gb', 'DE']) assert.equal(shipsFromTurkey(code), false, code)
+})
+
+test('title товара не из Турции: «из Турции» не дописывается, остальное — как у турецкого', () => {
+  const title = 'Myvitamins Коллаген, 90 капсул — купить'
+  // турецкий товар — как раньше
+  assert.equal(withProductTitleSuffix(title, RU), 'Myvitamins Коллаген, 90 капсул — купить из Турции | Mudaroba')
+  assert.equal(withProductTitleSuffix(title, { ...RU, fromTurkey: '' }), 'Myvitamins Коллаген, 90 капсул — купить | Mudaroba')
+  assert.equal(
+    withProductTitleSuffix('Myvitamins Collagen, 90 capsules — buy online', { ...EN, fromTurkey: '' }),
+    'Myvitamins Collagen, 90 capsules — buy online | Mudaroba',
+  )
+  // длиннее 70: первым уходит название сайта, потом сокращается описание — страны нет нигде
+  const long = withProductTitleSuffix('Myvitamins Омега-3 рыбий жир 1000 мг, 250 мягких капсул — купить с доставкой', { ...RU, fromTurkey: '' })
+  assert.ok(long.length <= 70, long)
+  assert.equal(mentionsTurkey(long), false, long)
+  assert.ok(long.startsWith('Myvitamins Омега-3 рыбий жир 1000 мг, 250 мягких капсул'), long)
+})
+
+test('строки страницы товара: у варианта без страны нет Турции и сроков, у обычного — есть', async () => {
+  const pairs = [
+    ['supplement_delivery_note', 'product_delivery_note_neutral'],
+    ['product_delivery_note', 'product_delivery_note_neutral'],
+    ['product_page_seo_description', 'product_page_seo_description_neutral'],
+    ['supplement_page_seo_description', 'supplement_page_seo_description_neutral'],
+    ['oos_sourcing_subtitle', 'oos_sourcing_subtitle_neutral'],
+    ['supplement_how_to_order_link', 'supplement_how_to_order_link_neutral'],
+  ]
+  for (const locale of ['ru', 'en']) {
+    const strings = JSON.parse(await readFile(new URL(`../../public/locales/${locale}/common.json`, import.meta.url), 'utf8'))
+    for (const [turkish, neutral] of pairs) {
+      assert.equal(mentionsTurkey(strings[turkish]), true, `${locale}:${turkish}`)
+      assert.ok(strings[neutral], `${locale}:${neutral}`)
+      assert.equal(mentionsTurkey(strings[neutral]), false, `${locale}:${neutral}`)
+    }
+    // сроки доставки из Великобритании владелец не называл — в строке без страны цифр нет
+    assert.doesNotMatch(strings.product_delivery_note_neutral, /\d/)
+  }
 })

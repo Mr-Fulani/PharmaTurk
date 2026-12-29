@@ -56,7 +56,7 @@ import { isBaseProductType, favoriteApiProductId } from '../../lib/product'
 import { SITE_NAME } from '../../lib/siteMeta'
 import { formatPrice, parseMoneyNumber as parseNumber, parsePriceWithCurrency } from '../../lib/price'
 import { safeJsonLd, sanitizeRichHtml } from '../../lib/sanitizeHtml'
-import { fitTitle, productImageAlt, truncateAtWord, withProductTitleSuffix } from '../../lib/seoText'
+import { fitTitle, productImageAlt, shipsFromTurkey, truncateAtWord, withProductTitleSuffix } from '../../lib/seoText'
 import { drugGroupHeading } from '../../lib/drugGroup'
 import { useTheme } from '../../context/ThemeContext'
 import ProductReviews, { ProductFeedbackTab, QuestionSummary, ReviewSummary } from '../../components/ProductReviews'
@@ -668,6 +668,7 @@ export default function ProductPage({
   relatedLinks = [],
   drugGroup = null,
   shippingRates = null,
+  originCountryCode = 'TR',
 }: {
   product: Product | null
   productType: CategoryType
@@ -677,6 +678,7 @@ export default function ProductPage({
   relatedLinks?: RelatedProductLink[]
   drugGroup?: DrugGroupLink | null
   shippingRates?: Record<string, string> | null
+  originCountryCode?: string
 }) {
   const { t, i18n } = useTranslation('common')
   const router = useRouter()
@@ -1469,6 +1471,8 @@ export default function ProductPage({
   // (data-nosnippet — способ из справки Google; работает на div/span/section).
   const medicineNoSnippet = isMedicine ? { 'data-nosnippet': '' } : {}
   const isSupplement = productType === 'supplements' || product.product_type === 'supplements'
+  // Товар не из Турции (Myvitamins — Великобритания): страна на странице не упоминается
+  const fromTurkey = shipsFromTurkey(originCountryCode)
   // Ввоз запрещён или ограничен (TD-024): плашка у цены, SEO без доставки
   const importRestrictedCountries = isMedicine ? formatRestrictedCountries(product.import_restricted_countries, t) : ''
   const seoCategoryName = product.category
@@ -1482,6 +1486,12 @@ export default function ProductPage({
       : '',
     SITE_NAME,
   ].filter(Boolean).join(' | ')
+  const productSeoParams = {
+    name: displayProductName || product.name,
+    category: seoCategoryName ? t('product_seo_in_category', ' в категории {{category}}', { category: seoCategoryName }) : '',
+    brand: seoBrandName ? t('product_seo_brand', ', бренд {{brand}}', { brand: seoBrandName }) : '',
+    site: SITE_NAME,
+  }
   const defaultMetaDescription = truncateAtWord(stripHtmlToPlainText(
     localizedDescription ||
     (
@@ -1493,16 +1503,18 @@ export default function ProductPage({
               countries: importRestrictedCountries,
             })
         : isSupplement && product.can_add_to_cart !== true
-          ? t('supplement_page_seo_description', 'Справочная информация и цена {{name}} в Турции. Наличие и итоговую стоимость подтверждает консультант {{site}}.', {
-              name: displayProductName || product.name,
-              site: SITE_NAME,
-            })
-        : t('product_page_seo_description', '{{name}} из Турции{{category}}{{brand}} — заказ на {{site}}. Актуальные цены, доставка, оформление через менеджера.', {
-            name: displayProductName || product.name,
-            category: seoCategoryName ? t('product_seo_in_category', ' в категории {{category}}', { category: seoCategoryName }) : '',
-            brand: seoBrandName ? t('product_seo_brand', ', бренд {{brand}}', { brand: seoBrandName }) : '',
-            site: SITE_NAME,
-          })
+          ? (fromTurkey
+            ? t('supplement_page_seo_description', 'Справочная информация и цена {{name}} в Турции. Наличие и итоговую стоимость подтверждает консультант {{site}}.', {
+                name: displayProductName || product.name,
+                site: SITE_NAME,
+              })
+            : t('supplement_page_seo_description_neutral', 'Справочная информация и цена {{name}}. Наличие и итоговую стоимость подтверждает консультант {{site}}.', {
+                name: displayProductName || product.name,
+                site: SITE_NAME,
+              }))
+        : fromTurkey
+          ? t('product_page_seo_description', '{{name}} из Турции{{category}}{{brand}} — заказ на {{site}}. Актуальные цены, доставка, оформление через менеджера.', productSeoParams)
+          : t('product_page_seo_description_neutral', '{{name}}{{category}}{{brand}} — заказ на {{site}}. Актуальные цены, доставка, оформление через менеджера.', productSeoParams)
     )
   ), META_DESCRIPTION_MAX_LENGTH)
 
@@ -1514,11 +1526,12 @@ export default function ProductPage({
     (product.translations && product.translations.length > 0 ? '' : product.og_title) || 
     ''
   ).trim() || defaultMetaTitle)
-  // Единый шаблон «… из Турции | Mudaroba» (ТЗ SEO и ИИ-поиск, задача 6); услуги — как были
+  // Единый шаблон «… из Турции | Mudaroba» (ТЗ SEO и ИИ-поиск, задача 6); услуги — как были;
+  // товар не из Турции — только « | Mudaroba»
   const metaTitle = isService
     ? fitTitle(baseMetaTitle, SITE_NAME, META_TITLE_MAX_LENGTH)
     : withProductTitleSuffix(baseMetaTitle, {
-      fromTurkey: t('product_title_from_turkey', 'из Турции'),
+      fromTurkey: fromTurkey ? t('product_title_from_turkey', 'из Турции') : '',
       siteName: SITE_NAME,
       max: META_TITLE_MAX_LENGTH,
     })
@@ -1620,7 +1633,10 @@ export default function ProductPage({
         ...(productType !== 'uslugi' && {
           itemCondition: 'https://schema.org/NewCondition',
           hasMerchantReturnPolicy: SCHEMA_RETURN_POLICY,
-          shippingDetails: buildSchemaShippingDetails(shippingRates, currencyForSchema || 'USD', { supplement: isSupplement }),
+          // Сроки в разметке — для отправки из Турции; у товара из другой страны они не подтверждены
+          shippingDetails: fromTurkey
+            ? buildSchemaShippingDetails(shippingRates, currencyForSchema || 'USD', { supplement: isSupplement })
+            : undefined,
         }),
       }
       : undefined,
@@ -2873,7 +2889,9 @@ export default function ProductPage({
                         placement="product_out_of_stock"
                         initialComment={`${displayProductName || product.name} — ${canonicalUrl}`}
                         title={t('oos_sourcing_title', 'Найдём этот товар или похожий')}
-                        subtitle={t('oos_sourcing_subtitle', 'Менеджер поищет у других продавцов в Турции и назовёт цену с доставкой. Бесплатно и ни к чему не обязывает.')}
+                        subtitle={fromTurkey
+                          ? t('oos_sourcing_subtitle', 'Менеджер поищет у других продавцов в Турции и назовёт цену с доставкой. Бесплатно и ни к чему не обязывает.')
+                          : t('oos_sourcing_subtitle_neutral', 'Менеджер поищет у других продавцов и назовёт цену с доставкой. Бесплатно и ни к чему не обязывает.')}
                       />
                     ) : (
                       <button
@@ -2923,7 +2941,10 @@ export default function ProductPage({
               {/* Сроки и цена доставки — как в разметке Offer (shipping_rates есть у всего, кроме мебели, лекарств и услуг) */}
               {shippingRates && !isService && (
                 <p className="text-xs leading-relaxed text-main opacity-75">
-                  {isSupplement
+                  {!fromTurkey
+                    // Товар не из Турции: без страны и без сроков — их подтверждает менеджер
+                    ? t('product_delivery_note_neutral', 'Доставка: срок и точную сумму подтвердит менеджер')
+                    : isSupplement
                     // БАДы — сроки как у лекарств (решение владельца 09.11.2026); в разметке Offer — авиа 3–7 дней
                     ? t('supplement_delivery_note', 'Доставка из Турции: авиа 3–7, наземная 7–14, морем 20–45 дней. Точную сумму подтвердит менеджер')
                     : t('product_delivery_note', 'Доставка из Турции: 7–14 дней, от 5 $. Точную сумму подтвердит менеджер')}
@@ -2963,7 +2984,9 @@ export default function ProductPage({
                   prefetch={false}
                   className="inline-flex items-center gap-1 text-sm font-medium text-[var(--accent)] underline-offset-2 hover:underline"
                 >
-                  {t('supplement_how_to_order_link', 'Как заказать БАДы из Турции')}
+                  {fromTurkey
+                    ? t('supplement_how_to_order_link', 'Как заказать БАДы из Турции')
+                    : t('supplement_how_to_order_link_neutral', 'Как заказать БАДы')}
                   <ArrowRightIcon className="h-4 w-4" aria-hidden="true" />
                 </Link>
               )}
@@ -3381,6 +3404,7 @@ export const getServerSideProps: GetServerSideProps = async (ctx) => {
         relatedLinks: Array.isArray(body.related_links) ? body.related_links : [],
         drugGroup: body.drug_group?.slug ? body.drug_group : null,
         shippingRates: body.shipping_rates && typeof body.shipping_rates === 'object' ? body.shipping_rates : null,
+        originCountryCode: typeof body.origin_country_code === 'string' && body.origin_country_code ? body.origin_country_code : 'TR',
       },
     }
   } catch (err) {
