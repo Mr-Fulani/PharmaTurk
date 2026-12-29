@@ -5,7 +5,14 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.catalog.models import Category, Product, ProductTranslation
+from apps.catalog.models import (
+    Category,
+    ClothingProduct,
+    MedicineProduct,
+    Product,
+    ProductTranslation,
+    SupplementProduct,
+)
 from apps.catalog.services.product_resolve import build_related_links
 
 
@@ -54,6 +61,43 @@ def test_links_use_translation_for_non_default_locale():
 
     assert build_related_links("current", "en") == [{"name": "Sibling EN", "path": "/product/sibling"}]
     assert build_related_links("current", "ru")[0]["name"] == "Sibling"
+
+
+def _domain_pair(model, category, prefix):
+    """Текущий товар и сосед раздела; теневой Product создаётся в save() доменной модели."""
+    items = []
+    for idx, name in enumerate(("Текущий", "Сосед")):
+        item = model.objects.create(
+            name=name, slug=f"{prefix}-{idx}", category=category, price=10, currency="TRY", is_active=True
+        )
+        item.refresh_from_db()
+        Product.objects.filter(pk=item.base_product_id).update(
+            created_at=timezone.now() - timedelta(minutes=10 * (idx + 1))
+        )
+        items.append(item)
+    return items
+
+
+@pytest.mark.parametrize(
+    "model",
+    [SupplementProduct, MedicineProduct, ClothingProduct],
+    ids=["supplements", "medicines", "clothing"],
+)
+def test_links_use_domain_translation_like_the_card(model, monkeypatch, django_assert_num_queries):
+    monkeypatch.setattr(Product, "update_currency_prices", lambda *args, **kwargs: None)
+    category = Category.objects.create(name="Раздел", slug="related-links-domain")
+    current, sibling = _domain_pair(model, category, "related-domain")
+
+    # Английского названия нет нигде — остаётся русское.
+    assert build_related_links(current.slug, "en")[0]["name"] == "Сосед"
+
+    sibling.translations.update_or_create(locale="en", defaults={"name": "Sibling EN"})
+
+    # 1 запрос — текущий товар, 2 — выборки соседей (старше + добор новыми); лимит не зависит от числа ссылок.
+    with django_assert_num_queries(3):
+        links = build_related_links(current.slug, "en")
+    assert [link["name"] for link in links] == ["Sibling EN"]
+    assert build_related_links(current.slug, "ru")[0]["name"] == "Сосед"
 
 
 def test_links_build_typed_paths_and_stay_two_queries(django_assert_num_queries):
