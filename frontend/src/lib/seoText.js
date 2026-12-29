@@ -48,6 +48,15 @@ const DANGLING_WORDS = new Set(['и', 'в', 'во', 'на', 'с', 'со', 'дл�
 // «Турции», «турецкий», «Turkey», «Turkish», «Türkiye»; турецкое «Turkuaz» (бирюзовый) — не Турция
 const MENTIONS_TURKEY = /турц|турец|turkey|turkish|türkiye/i
 
+/**
+ * Товар едет из Турции? Код страны — origin_country_code из resolve (у Myvitamins «GB»);
+ * без кода товар турецкий, как весь остальной каталог.
+ */
+export const shipsFromTurkey = (countryCode) => String(countryCode || 'TR').trim().toUpperCase() === 'TR'
+
+/** В тексте упомянута Турция («из Турции», «турецкий», «from Turkey»). */
+export const mentionsTurkey = (text) => MENTIONS_TURKEY.test(String(text || ''))
+
 // Предлог, союз, знак препинания или притяжательное «Men's» — после них нужно слово
 const isDanglingWord = (word) =>
   DANGLING_WORDS.has(word.toLowerCase()) || /^[,;:.–—-]+$/.test(word) || /['’]s$/i.test(word)
@@ -56,7 +65,8 @@ const isDanglingWord = (word) =>
  * Единый title карточки товара (ТЗ «SEO и видимость в ИИ-поиске», задача 6):
  * «… из Турции | Mudaroba» / «… from Turkey | Mudaroba».
  * - title с названием сайта (шаблон «Название | Категория | Mudaroba») — только предел длины (fitTitle);
- * - «из Турции» не дописывается, если Турция уже упомянута;
+ * - «из Турции» не дописывается, если Турция уже упомянута или fromTurkey пуст
+ *   (товар не из Турции, см. shipsFromTurkey) — тогда только « | Mudaroba»;
  * - всё вместе не длиннее max (70, DEVELOPMENT_RULES §1.10); не помещается — первым убирается
  *   название сайта (решение владельца 28.12.2026), «из Турции» остаётся, пока влезает;
  * - дальше укорачивается описательная часть после « - » / « — », а не название,
@@ -69,7 +79,7 @@ export function withProductTitleSuffix(title, { fromTurkey, siteName, max = 70 }
   if (clean.toLowerCase().includes(String(siteName).toLowerCase())) return fitTitle(clean, siteName, max)
   const brand = `${TITLE_SEPARATOR}${siteName}`
   const build = (text, withTurkey = true) =>
-    `${text}${withTurkey && !MENTIONS_TURKEY.test(text) ? ` ${fromTurkey}` : ''}`
+    `${text}${withTurkey && fromTurkey && !MENTIONS_TURKEY.test(text) ? ` ${fromTurkey}` : ''}`
   if (build(clean).length <= max) return fitTitle(`${build(clean)}${brand}`, siteName, max)
 
   const parts = clean.match(/^(.+?)(\s[-–—]\s)(.+)$/)

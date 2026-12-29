@@ -1416,7 +1416,8 @@ aloparca.com и сервер фото `googlecdn.aloparca.com` отвечают 
   `apps/scrapers/medicine_categories.py`): «Collagen Capsules» → «Коллаген», «Vitamin D3 Softgels» →
   «Витамин D»; без узнаваемого вещества — корень. Подкатегория, выбранная в задаче, сильнее.
   Название источника хранится в `external_data["source_name"]` (`SOURCE_NAME_SOURCES`), а
-  `attributes["origin_country_code"] = "GB"` говорит обработке БАДов не писать в SEO «из Турции»
+  `attributes["origin_country_code"] = "GB"` говорит обработке БАДов не писать в SEO «из Турции»,
+  а странице товара — не дописывать страну к заголовку и строке доставки
   (`docs/SUPPLEMENTS_AI.md`, «Английский источник»). Бренд — со страницы (почти всё —
   Myvitamins, несколько товаров магазин подписывает Myprotein), поэтому включён «Мультибрендовый
   магазин».

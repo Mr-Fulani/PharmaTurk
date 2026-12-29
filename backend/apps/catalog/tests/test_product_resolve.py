@@ -173,6 +173,9 @@ class TestBuildResolveResponse:
         ), patch(
             "apps.catalog.services.product_resolve.group_link_for_medicine",
             return_value={"slug": "item", "name": "Item", "latin": "ITEM"},
+        ), patch(
+            "apps.catalog.services.product_resolve.build_origin_country_code",
+            return_value="TR",
         ):
             resp = build_resolve_response(req, "item")
         assert resp.status_code == status.HTTP_200_OK
@@ -182,6 +185,7 @@ class TestBuildResolveResponse:
         assert resp.data["source"] == "generic_product"
         assert resp.data["related_links"] == [{"name": "Other", "path": "/product/other"}]
         assert resp.data["drug_group"] == {"slug": "item", "name": "Item", "latin": "ITEM"}
+        assert resp.data["origin_country_code"] == "TR"
 
 
 @pytest.mark.django_db
@@ -658,3 +662,26 @@ def test_shipping_rates_flat_five_usd_in_site_currencies_except_furniture():
         assert build_shipping_rates("furniture") is None
         assert build_shipping_rates("medicines") is None
         assert build_shipping_rates("uslugi") is None
+
+
+@pytest.mark.django_db
+def test_resolve_api_origin_country_code_turkey_by_default_and_gb_for_myvitamins():
+    """Страна отправления: без атрибута парсера товар турецкий, у Myvitamins — «GB»."""
+    from rest_framework.test import APIClient
+
+    from apps.catalog.models import Product
+
+    suffix = uuid.uuid4().hex[:8]
+    turkish = SupplementProduct.objects.create(name="Турецкий БАД", slug=f"supp-tr-{suffix}", price=10, currency="TRY")
+    british = SupplementProduct.objects.create(name="Британский БАД", slug=f"supp-gb-{suffix}", price=10, currency="TRY")
+    updated = Product.objects.filter(slug=british.slug).update(
+        external_data={"source": "myvitamins", "attributes": {"origin_country_code": "gb"}},
+    )
+    assert updated == 1
+
+    client = APIClient()
+    turkish_body = client.get(f"/api/catalog/products/resolve/{turkish.slug}").json()
+    british_body = client.get(f"/api/catalog/products/resolve/{british.slug}").json()
+
+    assert turkish_body["origin_country_code"] == "TR"
+    assert british_body["origin_country_code"] == "GB"
