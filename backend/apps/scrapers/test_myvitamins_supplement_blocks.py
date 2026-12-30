@@ -430,6 +430,9 @@ def test_card_description_gets_the_four_blocks(supplements_session, cards):
 
     assert log.status == AIProcessingStatus.COMPLETED, (get_moderation_reasons(log), log.generated_description)
     description = log.generated_description
+    # Решение владельца 30.12.2026: у английского источника вводного абзаца модели нет — строка кодом и блоки.
+    assert description.startswith("<p>Myvitamins — пищевая добавка, 90 капсул.</p><p>Состав:")
+    assert "коллаген в капсулах" not in description
     assert "Состав: гидролизованный пептид говяжьего коллагена, оболочка капсулы (глазирователь" in description
     assert "Способ применения: Принимать по 1 капсуле в день." in description
     assert "Предупреждения: Не превышайте рекомендуемую суточную дозу." in description
@@ -438,6 +441,7 @@ def test_card_description_gets_the_four_blocks(supplements_session, cards):
     english = log.extracted_attributes["seo_translations"]["en"]["generated_description"]
     assert "Ingredients: Hydrolysed Bovine Collagen Peptide, Capsule Shell" in english
     assert "How to use: Consume one capsule daily." in english
+    assert english.startswith("<p>Myvitamins — food supplement, 90 capsules.</p>") and "is collagen" not in english
     memory = log.raw_llm_response["rule_content"]["supplement"]["memory"]
     assert memory["blocks"] == ["composition", "storage", "usage", "warnings"] and memory["rejected"] == {}
 

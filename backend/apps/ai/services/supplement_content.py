@@ -1713,7 +1713,8 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
     description = answer.get("description") if isinstance(answer.get("description"), dict) else {}
     # Вариант «б» (решение владельца, по умолчанию выключен): без вводного абзаца модели — строка из названия
     # и блоки памяти. На волне 1 (10.11.2026) в этом абзаце были выдумки, сломанная грамматика и повторы.
-    if not model_paragraph_enabled():
+    # Английский источник — всегда без абзаца (решение владельца 30.12.2026 по пилоту: обещания пользы, опечатки).
+    if not model_paragraph_enabled() or supplement_memory.source_language(sections) == "en":
         description = {locale: code_intro(brand, pack, locale) for locale in ("ru", "en")}
     descriptions = {
         locale: build_description(
