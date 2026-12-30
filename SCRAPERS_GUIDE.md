@@ -1438,10 +1438,14 @@ aloparca.com и сервер фото `googlecdn.aloparca.com` отвечают 
 **Проверка наличия** (`check_offer`) — один запрос страницы сохранённой фасовки, без ожиданий:
 цена и `inStock` из строки `variants`. Фасовки больше нет или 404 — «не найден»; нет блока данных —
 сбой формата; таймаут, 403, проверка Cloudflare — «источник недоступен», не «нет в наличии».
-**Выключено до пилота:** `myvitamins` не добавлен в `SOURCE_OFFER_VERIFICATION_SOURCES`,
-`PRODUCT_CARD_SOURCE_REFRESH_SOURCES`, `NIGHTLY_STOCK_CHECK_SOURCES` и
-`SUPPLEMENT_STOCK_ADAPTER_SOURCES` — после пилота дописать в `.env` прода и пересоздать `backend`,
-`celeryworker`, `celerybeat`.
+**Обновление при открытии карточки включено на проде 30.12.2026** (после пилота 10 товаров,
+`reports/myvitamins-pilot-2026-12-30/`): `myvitamins` в `PRODUCT_CARD_SOURCE_REFRESH_SOURCES`, предел
+`"myvitamins": 20` в `SOURCE_OFFER_SOURCE_RATE_PER_MINUTE`; кода не потребовалось. Карточку открывает
+`parse_product_detail` по ссылке фасовки (`?variation=`) — один запрос; строка статуса у БАДов не
+показывается, цена обновляется молча.
+**Ещё выключено:** `myvitamins` не добавлен в `SOURCE_OFFER_VERIFICATION_SOURCES` и
+`SUPPLEMENT_STOCK_ADAPTER_SOURCES` (проверка в Списке заявки) и в `NIGHTLY_STOCK_CHECK_SOURCES`
+(ночная сверка; пересоздать `celeryworker`, `celerybeat`) — по отдельному «да» владельца.
 
 **Зависимость:** курс фунта, наценка и показ цен в других валютах — отдельный PR «фунт как валюта»
 (`apps/catalog`). Без него товар сохраняется с `currency = GBP`, но пересчёта в рубли и другие
