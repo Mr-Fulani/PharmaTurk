@@ -322,6 +322,18 @@ def _resolve_uncached(request: HttpRequest | DrfRequest, slug: str) -> tuple[dic
 RELATED_LINKS_LIMIT = 8
 
 
+def _domain_translation_model(product_type: str):
+    """Модель переводов раздела (её названия видит карточка) или None, если у типа нет своей таблицы."""
+    from apps.catalog.models import Product
+
+    pt = str(product_type or "").replace("-", "_")
+    for rel in Product._meta.related_objects:
+        model = rel.related_model
+        if rel.one_to_one and str(getattr(model, "_domain_product_type", "") or "").replace("-", "_") == pt:
+            return model._meta.get_field("translations").related_model
+    return None
+
+
 def build_related_links(slug: str, lang: str, limit: int = RELATED_LINKS_LIMIT) -> list[dict]:
     """
     Ссылки на соседние товары той же категории для SSR-перелинковки карточки.
@@ -330,6 +342,9 @@ def build_related_links(slug: str, lang: str, limit: int = RELATED_LINKS_LIMIT) 
     по created_at даёт каждой карточке входящую ссылку из HTML. Фильтр видимости —
     ProductViewSet.queryset, чтобы скан шёл по частичному индексу
     catalog_product_public_created_idx (миграция 0208), без детоаста external_data.
+
+    Название не на русском — как на самой карточке: из переводов раздела
+    (SupplementProductTranslation и т.п.), затем из ProductTranslation, иначе русское.
     """
     from django.db.models import OuterRef, Subquery
 
@@ -358,6 +373,16 @@ def build_related_links(slug: str, lang: str, limit: int = RELATED_LINKS_LIMIT) 
             )
         )
         fields.append("translated_name")
+        domain_translations = _domain_translation_model(current["product_type"])
+        if domain_translations is not None:
+            siblings = siblings.annotate(
+                domain_name=Subquery(
+                    domain_translations.objects.filter(product__base_product=OuterRef("pk"), locale=lang)
+                    .exclude(name="")
+                    .values("name")[:1]
+                )
+            )
+            fields.append("domain_name")
 
     rows = list(
         siblings.filter(created_at__lt=current["created_at"]).order_by("-created_at").values(*fields)[:limit]
@@ -371,7 +396,7 @@ def build_related_links(slug: str, lang: str, limit: int = RELATED_LINKS_LIMIT) 
 
     return [
         {
-            "name": (row.get("translated_name") or row["name"] or "").strip(),
+            "name": (row.get("domain_name") or row.get("translated_name") or row["name"] or "").strip(),
             "path": build_canonical_path(_normalize_pt(row["product_type"]), row["slug"]),
         }
         for row in rows
