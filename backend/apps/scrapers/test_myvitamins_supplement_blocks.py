@@ -511,3 +511,29 @@ def test_reworded_negation_is_not_rejected():
     assert sm.line_problems(
         "Not suitable for vegetarians.", "Не подходит для вегетарианцев.", "Unsuitable for vegetarians.", language="en"
     ) == []
+
+
+@pytest.mark.parametrize(
+    "source_name,product,expected",
+    [
+        # Вещества не из названия магазина (модель брала их из описания).
+        ("Myprotein Berberine Capsules 30CAPSULES", ("Берберин с хромом", "Berberine with Chromium"),
+         {"ru": "Берберин", "en": "Berberine"}),
+        ("Myvitamins Hydrate | Electrolyte Powder Summer Berries 90G",
+         ("Hydrate Электролитный порошок со вкусом летних ягод с биотином, цинком и гиалуроновой кислотой",
+          "Hydrate Electrolyte Powder Summer Berries with Biotin, Zinc and Hyaluronic Acid"),
+         {"ru": "Hydrate Электролитный порошок со вкусом летних ягод",
+          "en": "Hydrate Electrolyte Powder Summer Berries"}),
+        # «with» про слова названия магазина остаётся.
+        ("Myvitamins Hydrate | Electrolyte Powder Apple & Kiwi 90G",
+         ("Hydrate Электролитный напиток со вкусом яблока и киви", "Hydrate Electrolyte Drink with Apple & Kiwi Flavour"),
+         {"ru": "Hydrate Электролитный напиток со вкусом яблока и киви",
+          "en": "Hydrate Electrolyte Drink with Apple & Kiwi Flavour"}),
+        # Обрывок после снятой формы: «веганские мягкие капсулы» → «веганский».
+        ("Myvitamins Vitamin D3 Softgels Vegan 60Softgels", ("Витамин D3, веганские мягкие капсулы", "Vitamin D3 Vegan Softgels"),
+         {"ru": "Витамин D3, веганский", "en": "Vitamin D3 Vegan"}),
+    ],
+)
+def test_title_leftovers_of_the_third_pilot_run(source_name, product, expected):
+    texts = dict(zip(("ru", "en"), product))
+    assert sc.english_source_product(texts, sc.parse_pack(source_name), source_name) == expected

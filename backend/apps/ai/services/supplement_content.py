@@ -1535,7 +1535,7 @@ def _translated(text: Any, locale: str, source_name: str = "") -> str:
 _PIECE_FORM_TAIL_RE = re.compile(
     r"(?:^|,\s*|\s+)(?:жевательн\w*|шипуч\w*|мягк\w*|(?:в\s+)?(?:(?:растительн|мягк|жевательн)\w*\s+)?капсул\w*|"
     r"таблет\w*|пастил\w*|саше|chewable|effervescent|soft|"
-    r"(?:in\s+)?(?:(?:vegetable|veggie|soft|chewable)\s+)?capsules?|tablets?|lozenges?|sachets?)$",
+    r"(?:in\s+)?(?:(?:vegetable|veggie|soft|chewable)\s+)?capsules?|softgels?|tablets?|lozenges?|sachets?)$",
     re.IGNORECASE,
 )
 _GENERIC_PRODUCT = {"ru": "пищевая добавка", "en": "Food Supplement"}
@@ -1586,6 +1586,17 @@ def english_source_product(product_text: dict[str, str], pack: Optional[Pack], s
         text = _without_piece_form(re.sub(r"\s*,(?:\s*,)+", ",", text).strip(" ,"), pack, locale)
         head = _REPEATED_FORM_TAIL_RE.sub("", text)
         result[locale] = head if _POWDER_RE.search(head) else text
+    # «Берберин с хромом», «…с биотином, цинком и гиалуроновой кислотой» (третий прогон, 30.12.2026): веществ после
+    # «with» нет в названии источника — хвост убирается в обоих языках.
+    en_head, with_, extra = (result.get("en") or "").rpartition(" with ")
+    source_words = set(re.findall(r"[a-z]{3,}", source_name.lower()))
+    if with_ and not source_words & set(re.findall(r"[a-z]{3,}", extra.lower())):
+        result["en"] = en_head.rstrip(" ,")
+        result["ru"] = re.sub(r"\s+со?\s+(?!.*\sсо?\s).*$", "", result.get("ru") or "")
+    # «Витамин D3, веганские [мягкие капсулы]» — после снятой формы признак остаётся в единственном числе.
+    result["ru"] = re.sub(
+        r"(?<=,\s)([а-яё]+)(ы|и)е$", lambda m: f"{m.group(1)}{m.group(2)}й", result.get("ru") or ""
+    )
     return result
 
 
