@@ -503,3 +503,11 @@ def test_numbers_of_the_source_name_stay_in_the_title():
     texts = sc.english_source_product({"ru": "Витамин C 1000 мг", "en": "Vitamin C 1000 mg"}, pack, name)
     assert texts == {"ru": "Витамин C 1000 мг", "en": "Vitamin C 1000 mg"}
     assert sc.title_pack(texts["ru"], pack, "ru") == "60 таблеток"
+
+
+def test_reworded_negation_is_not_rejected():
+    """Пилот 30.12.2026: «Not suitable for vegetarians.» отклонён как negation_lost — блок предупреждений пропал у одной
+    карточки. Ответ модели не сохранился; вероятный пересказ своими словами — «Unsuitable …»."""
+    assert sm.line_problems(
+        "Not suitable for vegetarians.", "Не подходит для вегетарианцев.", "Unsuitable for vegetarians.", language="en"
+    ) == []

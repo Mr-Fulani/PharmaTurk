@@ -293,7 +293,7 @@ _NEGATION_RE = re.compile(_PROHIBITION_RE.pattern + r"|\b(?!pekmez)\w+(?:maz|mez
 # (ревью PR #313); так же «not exceeding».
 _RU_PROHIBITION_WORDS_RE = re.compile(r"нельзя|запрещ|противопоказ|избега|недопуст", re.IGNORECASE)
 _RU_NOT_RE = re.compile(r"(?<![а-яё])не\s+([а-яё]+)", re.IGNORECASE)
-_EN_PROHIBITION_WORDS_RE = re.compile(r"\b(?:no|never|avoid|cannot)\b|n't", re.IGNORECASE)
+_EN_PROHIBITION_WORDS_RE = re.compile(r"\b(?:no|never|avoid|cannot|unsuitable)\b|n't", re.IGNORECASE)
 _EN_NOT_RE = re.compile(r"\bnot\s+(\w+)", re.IGNORECASE)
 
 
