@@ -1567,6 +1567,41 @@ def _without_piece_form(text: str, pack: Optional[Pack], locale: str) -> str:
     return text
 
 
+# Английский источник (пилот 29.12.2026): в названии магазина дозы нет, а модель дописывала её из разделов —
+# «Витамин D3 500 МЕ» при 25 мкг (500 — % от нормы), «400 мг» у одной фасовки коллагена из двух.
+_TITLE_DOSE_RE = re.compile(
+    r"(?:^|,\s*|\s+)(\d+(?:[.,]\d+)?)\s*(?:мкг|мг|МЕ|мл|г|mcg|µg|mg|IU|ml|g|%)(?!\w)", re.IGNORECASE
+)
+# «…порошок с яблоком и киви, порошок», «…, стик» — форма уже названа.
+_REPEATED_FORM_TAIL_RE = re.compile(r",\s*(?:порошок|стик\w*|саше|powder|sticks?|sachets?)$", re.IGNORECASE)
+_POWDER_RE = re.compile(r"порош|powder", re.IGNORECASE)
+
+
+def english_source_product(product_text: dict[str, str], pack: Optional[Pack], source_name: str) -> dict[str, str]:
+    """«Что это» карточки с английским источником без доз не из названия источника и без повтора формы."""
+    known = _numbers(source_name)
+    result = {}
+    for locale, text in product_text.items():
+        text = _TITLE_DOSE_RE.sub(lambda m: m.group(0) if _numbers(m.group(1)) <= known else "", text or "")
+        text = _without_piece_form(re.sub(r"\s*,(?:\s*,)+", ",", text).strip(" ,"), pack, locale)
+        head = _REPEATED_FORM_TAIL_RE.sub("", text)
+        result[locale] = head if _POWDER_RE.search(head) else text
+    return result
+
+
+def title_pack(product: str, pack: Optional[Pack], locale: str) -> str:
+    """Фасовка для названия; форма штучной фасовки уже названа в «что это» («…жевательные конфеты с клубникой»)
+    — остаётся число: «60 шт.», а не «…, 60 жевательных конфет»."""
+    text = getattr(pack, locale, "") if pack is not None else ""
+    if not text or not pack.piece or pack.piece == "piece":
+        return text
+    noun = _PIECES[pack.piece][0][2].split()[-1] if locale == "ru" else _PIECES[pack.piece][1][1]
+    if noun[:5].lower() not in product.lower():
+        return text
+    count = text.split(" ", 1)[0]
+    return f"{count} {_PIECES['piece'][0][2] if locale == 'ru' else _PIECES['piece'][1][1]}"
+
+
 def _ingredients(rows: Any, locale: str) -> str:
     items = []
     for row in rows if isinstance(rows, list) else []:
@@ -1703,10 +1738,16 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
     if not product_text["ru"] and not _middle(source_name, pack)[len(brand):].strip():
         product_text = dict(_GENERIC_PRODUCT)
 
+    english_source = supplement_memory.source_language(sections) == "en"
+    if english_source:
+        product_text = english_source_product(product_text, pack, source_name)
     baby_food = is_baby_food(source_name)
     title_brand, product_text = _restore_lost_numbers(brand, product_text, pack, source_name, baby_food)
     titles = {
-        locale: assemble_title(title_brand, product_text[locale], getattr(pack, locale, ""), locale)
+        locale: assemble_title(
+            title_brand, product_text[locale],
+            title_pack(product_text[locale], pack, locale) if english_source else getattr(pack, locale, ""), locale,
+        )
         if product_text[locale] else ""
         for locale in ("ru", "en")
     }
@@ -1714,7 +1755,7 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
     # Вариант «б» (решение владельца, по умолчанию выключен): без вводного абзаца модели — строка из названия
     # и блоки памяти. На волне 1 (10.11.2026) в этом абзаце были выдумки, сломанная грамматика и повторы.
     # Английский источник — всегда без абзаца (решение владельца 30.12.2026 по пилоту: обещания пользы, опечатки).
-    if not model_paragraph_enabled() or supplement_memory.source_language(sections) == "en":
+    if not model_paragraph_enabled() or english_source:
         description = {locale: code_intro(brand, pack, locale) for locale in ("ru", "en")}
     descriptions = {
         locale: build_description(

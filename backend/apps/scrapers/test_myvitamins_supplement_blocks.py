@@ -456,3 +456,50 @@ def test_card_prompt_of_a_turkish_supplement_is_unchanged():
     assert sc.card_system_prompt({"product_info": TURKISH_PRODUCT_INFO}) == sc.SYSTEM_PROMPT
     assert "товары из Турции" in sc.SYSTEM_PROMPT
     assert sc.card_system_prompt({}) == sc.SYSTEM_PROMPT
+
+
+# --- названия: ошибки пилота 29.12.2026 (текст «что это» от модели) ---------------------
+
+
+@pytest.mark.parametrize(
+    "source_name,product,expected",
+    [
+        # Дозы нет в названии магазина: 500 — это % от нормы из таблицы, 400 мг — только у одной фасовки.
+        ("Myvitamins Vitamin D3 Softgels Vegan 60Softgels", ("Витамин D3 500 МЕ, веганский", "Vitamin D3 500 IU, Vegan"),
+         ("Myvitamins Витамин D3, веганский, 60 мягких капсул", "Myvitamins Vitamin D3, Vegan, 60 soft capsules")),
+        ("Myvitamins Vitamin D3 Softgels Non-Vegan 360Softgels", ("Витамин D3, 63 мкг", "Vitamin D3, 63 mcg"),
+         ("Myvitamins Витамин D3, 360 мягких капсул", "Myvitamins Vitamin D3, 360 soft capsules")),
+        ("Myvitamins Collagen Capsules 90Capsules", ("Коллаген в капсулах, 400 мг", "Collagen Capsules, 400 mg"),
+         ("Myvitamins Коллаген, 90 капсул", "Myvitamins Collagen, 90 capsules")),
+        # Форма повторена отдельным куском.
+        ("Myvitamins Hydrate | Electrolyte Powder Apple & Kiwi 90G",
+         ("Hydrate Электролитный порошок с яблоком и киви, порошок", "Hydrate Electrolyte Powder Apple and Kiwi, Powder"),
+         ("Myvitamins Hydrate Электролитный порошок с яблоком и киви, 90 г",
+          "Myvitamins Hydrate Electrolyte Powder Apple and Kiwi, 90 g")),
+        ("Myvitamins Hydrate | Electrolyte Powder Apple & Kiwi 90G",
+         ("Hydrate Электролитный порошок с яблоком и киви, стик", "Hydrate Electrolyte Powder Apple and Kiwi, Stick"),
+         ("Myvitamins Hydrate Электролитный порошок с яблоком и киви, 90 г",
+          "Myvitamins Hydrate Electrolyte Powder Apple and Kiwi, 90 g")),
+        # Форма штучной фасовки названа в середине — в фасовке остаётся число.
+        ("Myvitamins Multivitamin Gummies Strawberry 60gummies",
+         ("Мультивитаминные жевательные конфеты с клубникой", "Multivitamin Gummies Strawberry"),
+         ("Myvitamins Мультивитаминные жевательные конфеты с клубникой, 60 шт.",
+          "Myvitamins Multivitamin Gummies Strawberry, 60 pcs")),
+    ],
+)
+def test_title_mistakes_of_the_real_model_pilot_are_fixed_by_code(source_name, product, expected):
+    pack = sc.parse_pack(source_name)
+    texts = sc.english_source_product(dict(zip(("ru", "en"), product)), pack, source_name)
+
+    titles = tuple(sc.assemble_title("Myvitamins", texts[locale], sc.title_pack(texts[locale], pack, locale), locale)
+                   for locale in ("ru", "en"))
+
+    assert titles == expected
+
+
+def test_numbers_of_the_source_name_stay_in_the_title():
+    name = "Myvitamins Vitamin C 1000mg Tablets 60Tablets"
+    pack = sc.parse_pack(name)
+    texts = sc.english_source_product({"ru": "Витамин C 1000 мг", "en": "Vitamin C 1000 mg"}, pack, name)
+    assert texts == {"ru": "Витамин C 1000 мг", "en": "Vitamin C 1000 mg"}
+    assert sc.title_pack(texts["ru"], pack, "ru") == "60 таблеток"
