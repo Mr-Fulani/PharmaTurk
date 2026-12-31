@@ -101,7 +101,7 @@ export default function ReturnsPage({ pageData, footerSettings }: { pageData: an
                                     {t('return_step_3_title', '3. Получите возврат средств')}
                                 </h3>
                                 <p className="text-sm text-main/70">
-                                    {t('return_step_3_text', 'После получения и проверки товара мы переведем средства или отправим вам новый товар на замену в течение 3-5 дней.')}
+                                    {t('return_step_3_text', 'После получения и проверки товара мы переведем средства или отправим вам новый товар на замену. Возврат денег занимает 5–10 рабочих дней.')}
                                 </p>
                             </div>
                         </div>

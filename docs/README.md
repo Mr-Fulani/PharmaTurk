@@ -66,6 +66,7 @@
 - [FURNITURE_ATTRIBUTES_BACKFILL.md](FURNITURE_ATTRIBUTES_BACKFILL.md) — безопасный backfill характеристик мебели;
 - [AUTO_PARTS_AI_DESIGN.md](AUTO_PARTS_AI_DESIGN.md) — дизайн домена автозапчастей: OEM-номера, применимость, обработка без LLM;
 - [HOW_TO_ORDER_PAGE.md](HOW_TO_ORDER_PAGE.md) — страница «Как заказать»: разделы, SEO, позиция баннеров `how_to_order`;
+- [MERCHANT_CENTER_MISREPRESENTATION.md](MERCHANT_CENTER_MISREPRESENTATION.md) — замечание Google Merchant Center «Искажение фактов» (с 23.11.2026): что исправлено в текстах сайта 31.12.2026, что делается руками (порог бесплатной доставки, запрос проверки);
 - [BRAND_RIGHTS_HOLDERS.md](BRAND_RIGHTS_HOLDERS.md) — страница «Правообладателям» `/pravoobladatelyam`, строка «не официальный представитель бренда» на карточке, галочка бренда «Не выгружать на товарные площадки» (фиды, разметка, Merchant Center);
 - [TURKISH_PHARMACY_PAGE.md](TURKISH_PHARMACY_PAGE.md) — страница «Аптеки Турции» `/turetskaya-apteka`: кластер «аптека в Турции», тексты, FAQPage, поиск, футер;
 - [images/og-default/README.md](images/og-default/README.md) — картинка-превью сайта (og:image) ru/en: что на ней, где используется (`lib/ogImage.js`), как пересобрать;
