@@ -478,7 +478,29 @@ GLOSSARY: dict[str, tuple[str, str, str]] = {
     "sigir": ("говяжий", "bovine", D),
     "mentol": ("ментол", "menthol", D),
     "mentollu": ("с ментолом", "with menthol", D),
+    # Английский источник (пилот Myvitamins 31.12.2026): «Monkfruit Extract» модель перевела «экстракт плодов монаха».
+    "monkfruit": ("архат (монк-фрут)", "monk fruit / monkfruit", S),
+    "monk fruit": ("архат (монк-фрут)", "monk fruit / monkfruit", S),
 }
+
+# Линейка, названная по назначению, а не по веществу: модель переводит её каждый раз по-своему (пилот Myvitamins
+# 31.12.2026: пять карточек «Hair, Skin and Nails Gummies» — пять названий, в одном назначение пропало). Название
+# линейки и слова варианта (вкус, признак) — отсюда; ключ — слова после ``fold_tr`` без знаков.
+PRODUCT_LINES: dict[str, tuple[str, str]] = {
+    "hair skin and nails": ("Комплекс для волос, кожи и ногтей", "Hair, Skin and Nails"),
+}
+LINE_VARIANTS: dict[str, tuple[str, str]] = {
+    "sugar free": ("без сахара", "Sugar Free"),
+    "blueberry": ("черника", "Blueberry"),
+    "strawberry": ("клубника", "Strawberry"),
+    "raspberry": ("малина", "Raspberry"),
+    "cherry": ("вишня", "Cherry"),
+    "orange": ("апельсин", "Orange"),
+    "lemon": ("лимон", "Lemon"),
+    "vegan": ("веганский", "Vegan"),
+}
+# Форма штучной фасовки в названии линейки: её пишет фасовка («60 жевательных конфет»).
+_LINE_FORM_WORDS = frozenset({"gummies", "gummy", "capsules", "capsule", "tablets", "tablet", "softgels", "softgel"})
 
 _KEYS = sorted(GLOSSARY, key=lambda key: -len(key.split()))
 
@@ -511,6 +533,43 @@ def found_terms(text: Any) -> list[str]:
 def glossary_for(text: Any) -> dict[str, str]:
     """{слово источника: "ru | en"} для подсказки модели."""
     return {key.upper(): f"{GLOSSARY[key][0]} | {GLOSSARY[key][1]}" for key in found_terms(text)}
+
+
+def line_product(text: Any) -> tuple[str, str] | None:
+    """«Что это» известной линейки кодом: (ru, en) или None.
+
+    «Hair, Skin and Nails Gummies Sugar Free Strawberry» → «Комплекс для волос, кожи и ногтей, без сахара,
+    клубника». Незнакомое слово рядом с линейкой — None: название даст модель.
+    """
+    words = re.findall(r"[a-z0-9]+", fold_tr(text))
+    for key, names in PRODUCT_LINES.items():
+        parts = key.split()
+        start = next((i for i in range(len(words) - len(parts) + 1) if words[i:i + len(parts)] == parts), None)
+        if start is None:
+            continue
+        rest = [w for w in words[:start] + words[start + len(parts):] if w not in _LINE_FORM_WORDS]
+        ru, en = [names[0]], [names[1]]
+        index = 0
+        while index < len(rest):
+            size = next((n for n in (2, 1) if " ".join(rest[index:index + n]) in LINE_VARIANTS), 0)
+            if not size:
+                return None
+            variant = LINE_VARIANTS[" ".join(rest[index:index + size])]
+            ru.append(variant[0])
+            en.append(variant[1])
+            index += size
+        return ", ".join(ru), ", ".join(en)
+    return None
+
+
+def line_name(product: Any, locale: str) -> str:
+    """Название линейки в начале «что это» (в нём есть запятые — по ним его не делят) или ''."""
+    text = str(product or "")
+    for names in PRODUCT_LINES.values():
+        name = names[0 if locale == "ru" else 1]
+        if text.lower().startswith(name.lower()):
+            return text[:len(name)]
+    return ""
 
 
 def _normalized(text: Any) -> str:

@@ -818,6 +818,8 @@ def _block_wording(value: str, locale: str = "ru") -> str:
     value = re.sub(r"(?<=[а-яёa-z]{4})\.\s*\)", ")", value)
     # Звёздочка сноски — у слова или в начале фразы; «2*1 капсула» не трогаем (ревью #331).
     value = re.sub(r"\s{2,}", " ", re.sub(r"(?<!\d)\*+|\*+(?!\d)", "", value)).strip()
+    if locale == "ru":
+        value = re.sub(r"\b([Сс]) вкусом\b", r"\1о вкусом", value)
     return _ACRONYMS_RE.sub(lambda m: m.group(1).upper(), value)
 
 
@@ -918,13 +920,20 @@ def code_intro(brand: str, pack: Optional[Pack], locale: str) -> str:
 
 def build_description(
     paragraphs: Any, locale: str, *, baby_food: bool = False, source_name: str = "", blocks: Optional[list[str]] = None,
-    covered: tuple = (),
+    covered: tuple = (), intro: str = "", brand: str = "",
 ) -> str:
     """``blocks`` — абзацы из памяти переводов (``memory_block_texts``), без фильтра предложений модели;
-    ``covered`` — темы этих блоков (``covered_by_blocks``): такие предложения модели выпадают как повтор."""
+    ``covered`` — темы этих блоков (``covered_by_blocks``): такие предложения модели выпадают как повтор.
+
+    ``intro`` — строка кодом (``code_intro``): ставится первой, если после фильтров в тексте модели не осталось
+    предложения с брендом ``brand``, то есть называющего товар (пилот Myvitamins 31.12.2026: от вводного абзаца
+    осталось одно «Продукт подходит для вегетарианцев.»)."""
     items = paragraphs if isinstance(paragraphs, list) else [paragraphs]
     cleaned = [clean_paragraph(item, source_name, covered, locale) for item in items]
     cleaned = [item for item in cleaned if item]
+    first_word = _intro_brand(brand).split(" ")[0].lower()
+    if cleaned and intro and first_word and first_word not in " ".join(cleaned).lower():
+        cleaned.insert(0, intro)
     # Все предложения модели выпали — блоки памяти и дисклеймер остаются (ревью #327: так пустели STREPSILS, ANTI).
     if not cleaned and not blocks:
         return ""
@@ -1128,7 +1137,10 @@ def build_seo(
         core = str(product.get(locale) or "").strip()
         pack_text = getattr(pack, locale, "") if pack else ""
         cyrillic = brand_ru if locale == "ru" and brand_ru and brand_ru.lower() != brand.lower() else ""
-        short = core.split(", ")[0]
+        # Название линейки с запятыми («Комплекс для волос, кожи и ногтей») по запятой не режется: в пилоте
+        # 31.12.2026 SEO-заголовок был «… Волосы — купить», ключевое слово — «БАД волосы».
+        line = supplement_glossary.line_name(core, locale)
+        short = line or core.split(", ")[0]
         # В скобках — те же слова, что кириллицей: «Велавит (Velavit) Phytoglow» (ревью #333).
         heads = [f"{cyrillic} ({brand_for_ru}){brand[len(brand_for_ru):]}", brand] if cyrillic else [brand]
         names = [assemble_title(head, core, "", locale) for head in heads]
@@ -1136,7 +1148,7 @@ def build_seo(
         # состава: «Мега-Фарма (MEGA-FARMA) Бетаглюкан — купить из Турции».
         candidates = []
         # Ещё короче — первое вещество: «Гидролизованная гуаровая камедь и пробиотики» → «… камедь».
-        first = re.split(r" (?:и|с|со|and|with) ", short)[0]
+        first = short if line else re.split(r" (?:и|с|со|and|with) ", short)[0]
         for head, name in zip(heads, names):
             if pack_text:
                 candidates.append(f"{name}, {pack_text}{texts['buy']}")
@@ -1148,6 +1160,10 @@ def build_seo(
             # (Orzax Ocean Extramag) — купить из Турции» (SEO-ядро 07.11.2026).
             if is_generic(short, locale):
                 candidates += [head + texts["buy"], head + texts["turkey"]]
+        if not texts["turkey"]:
+            # Без страны вариант «название + из Турции» — голое название: оно не должно опережать «… — купить»
+            # с коротким «что это» (пилот 31.12.2026: заголовок «… Витамин D Жевательные конфеты, апельсин»).
+            candidates = [c for c in candidates if c not in names]
         candidates += names
         seo_title = next((c for c in candidates if len(c) <= SEO_TITLE_MAX), None) or _fit(names[-1], SEO_TITLE_MAX)
 
@@ -1169,8 +1185,9 @@ def build_seo(
                 if len(description) + 1 + len(sentence) <= SEO_DESCRIPTION_MAX:
                     description = f"{description} {sentence}"
 
-        # Ключевая фраза — до первой запятой: meta_keywords сам делится запятыми.
-        core_keyword = short if locale == "en" else short[:1].lower() + short[1:]
+        # Ключевая фраза — до первой запятой: meta_keywords сам делится запятыми (у линейки запятые убираются).
+        core_keyword = short.replace(",", "")
+        core_keyword = core_keyword if locale == "en" else core_keyword[:1].lower() + core_keyword[1:]
         specific = bool(short) and not is_generic(short, locale)
         shown = cyrillic or brand
         # «Солгар из Турции» не ищут, а «омега 3 турция», «коллаген турция» — ищут (SEO-ядро 07.11.2026).
@@ -1533,12 +1550,25 @@ def _translated(text: Any, locale: str, source_name: str = "") -> str:
 
 # Фасовка уже в названии: в конце «что это» лишние её повтор («Пробиотик, 10 капсул»)
 # и форма штучной фасовки («пастилки», «шипучие таблетки», «жевательные»).
-_PIECE_FORM_TAIL_RE = re.compile(
-    r"(?:^|,\s*|\s+)(?:жевательн\w*|шипуч\w*|мягк\w*|(?:в\s+)?(?:(?:растительн|мягк|жевательн)\w*\s+)?капсул\w*|"
-    r"таблет\w*|пастил\w*|саше|chewable|effervescent|soft|"
-    r"(?:in\s+)?(?:(?:vegetable|veggie|soft|chewable)\s+)?capsules?|tablets?|lozenges?|sachets?)$",
-    re.IGNORECASE,
+_PIECE_FORM = (
+    r"(?:(?:жевательн\w*\s+)?(?:конфет\w*|мармелад\w*)|жевательн\w*|шипуч\w*|мягк\w*|"
+    r"(?:в\s+)?(?:(?:растительн|мягк|жевательн)\w*\s+)?капсул\w*|"
+    r"таблет\w*|пастил\w*|саше|chewable|effervescent|soft|gumm(?:y|ies)|"
+    r"(?:in\s+)?(?:(?:vegetable|veggie|soft|chewable)\s+)?capsules?|softgels?|tablets?|lozenges?|sachets?)"
 )
+_PIECE_FORM_TAIL_RE = re.compile(rf"(?:^|,\s*|\s+){_PIECE_FORM}$", re.IGNORECASE)
+_PIECE_FORM_ONLY_RE = re.compile(rf"{_PIECE_FORM}(?:\s+{_PIECE_FORM})*", re.IGNORECASE)
+# Слово формы с заглавной буквы посреди «что это»: «Витамин D Жевательные конфеты, апельсин» (пилот 31.12.2026).
+_FORM_CAPITAL_RE = re.compile(
+    r"(?<=[^\s,])(,?)\s+(Жевательн|Шипуч|Мягк|Капсул|Таблет|Пастил|Саше|Порош|Сироп|Капл|Спрей|Конфет)(?=[а-яё])"
+)
+
+
+def _form_case(text: str) -> str:
+    """«Витамин D Жевательные конфеты, апельсин» → «Витамин D, жевательные конфеты, апельсин»."""
+    return _FORM_CAPITAL_RE.sub(lambda m: f", {m.group(2).lower()}", text)
+
+
 _GENERIC_PRODUCT = {"ru": "пищевая добавка", "en": "Food Supplement"}
 
 
@@ -1563,6 +1593,13 @@ def _without_piece_form(text: str, pack: Optional[Pack], locale: str) -> str:
         if shorter == text:
             break
         text = shorter
+    if pack.piece and pack.piece != "serving":
+        # Форма между запятыми — тот же повтор: «Волосы, кожа и ногти, жевательные конфеты, черника, 60 жевательных
+        # конфет» (пилот 31.12.2026). У фасовки в порциях («60 порций») форма в названии остаётся.
+        parts = text.split(", ")
+        kept = [part for part in parts if not _PIECE_FORM_ONLY_RE.fullmatch(part.strip())]
+        if kept:
+            text = ", ".join(kept)
     if not text:  # «Шипучие таблетки» целиком — форма, а не состав
         return _GENERIC_PRODUCT[locale] if original else original
     return text
@@ -1701,6 +1738,11 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
         locale: _without_piece_form(_translated(product_answer.get(locale), locale, source_name), pack, locale)
         for locale in ("ru", "en")
     }
+    product_text["ru"] = _form_case(product_text["ru"])
+    # Известная линейка — названием словаря, одинаково у всех вкусов и фасовок.
+    line = supplement_glossary.line_product(_middle(source_name, pack)[len(brand):]) if pack and pack.piece else None
+    if line:
+        product_text = {"ru": line[0], "en": line[1]}
     if not product_text["ru"] and not _middle(source_name, pack)[len(brand):].strip():
         product_text = dict(_GENERIC_PRODUCT)
 
@@ -1721,6 +1763,7 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
             _brand_latin(description.get(locale), brand_ru, title_brand), locale, baby_food=baby_food,
             source_name=source_name,
             blocks=memory_texts[locale], covered=covered_by_blocks(blocks.ru),
+            intro=code_intro(title_brand, pack, locale), brand=title_brand,
         )
         for locale in ("ru", "en")
     }
