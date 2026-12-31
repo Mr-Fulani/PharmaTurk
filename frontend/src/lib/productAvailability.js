@@ -26,8 +26,10 @@ export function resolveSchemaAvailability({
 // Offer (цена + наличие) в JSON-LD только там, где товар реально можно купить.
 // Медикаменты сайт не продаёт (дисклеймер на карточке, кнопки корзины нет) —
 // Offer противоречил бы контенту страницы (YMYL).
-export function canPublishSchemaOffer({ price, isMedicine, isSupplement, canAddToCart }) {
-  if (!price || isMedicine) return false
+// Бренд с галочкой «Не выгружать на товарные площадки» (marketplaceExcluded, Myvitamins): без Offer
+// Google не берёт товар со страницы в Покупки; обычная выдача остаётся, но без цены в сниппете.
+export function canPublishSchemaOffer({ price, isMedicine, isSupplement, canAddToCart, marketplaceExcluded = false }) {
+  if (!price || isMedicine || marketplaceExcluded) return false
   if (isSupplement && canAddToCart !== true) return false
   return true
 }

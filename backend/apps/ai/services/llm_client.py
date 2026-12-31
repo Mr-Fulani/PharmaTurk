@@ -152,7 +152,14 @@ class LLMClient:
         start_time = time.time()
         if self.claude:
             try:
-                return self._generate_with_claude(system_prompt, user_prompt, json_mode, max_tokens, start_time)
+                try:
+                    return self._generate_with_claude(system_prompt, user_prompt, json_mode, max_tokens, start_time)
+                except ClaudeUnavailable as exc:
+                    # Неразобранный JSON — случайность ответа (Haiku изредка теряет скобку): один повтор тем же
+                    # запросом, прежде чем уйти в OpenAI или упасть (пилот Myvitamins 31.12.2026: 1 из 10).
+                    if str(exc) != "json":
+                        raise
+                    return self._generate_with_claude(system_prompt, user_prompt, json_mode, max_tokens, start_time)
             except ClaudeUnavailable:
                 if not getattr(settings, "AI_OPENAI_ENABLED", True):
                     raise

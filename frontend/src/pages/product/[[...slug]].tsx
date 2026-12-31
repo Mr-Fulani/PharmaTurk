@@ -57,6 +57,7 @@ import { SITE_NAME } from '../../lib/siteMeta'
 import { formatPrice, parseMoneyNumber as parseNumber, parsePriceWithCurrency } from '../../lib/price'
 import { safeJsonLd, sanitizeRichHtml } from '../../lib/sanitizeHtml'
 import { fitTitle, productImageAlt, shipsFromTurkey, truncateAtWord, withProductTitleSuffix } from '../../lib/seoText'
+import { RIGHTS_HOLDERS_PATH, showBrandNotice } from '../../lib/brandNotice'
 import { drugGroupHeading } from '../../lib/drugGroup'
 import { useTheme } from '../../context/ThemeContext'
 import ProductReviews, { ProductFeedbackTab, QuestionSummary, ReviewSummary } from '../../components/ProductReviews'
@@ -669,6 +670,7 @@ export default function ProductPage({
   drugGroup = null,
   shippingRates = null,
   originCountryCode = 'TR',
+  marketplaceExcluded = false,
 }: {
   product: Product | null
   productType: CategoryType
@@ -679,6 +681,7 @@ export default function ProductPage({
   drugGroup?: DrugGroupLink | null
   shippingRates?: Record<string, string> | null
   originCountryCode?: string
+  marketplaceExcluded?: boolean
 }) {
   const { t, i18n } = useTranslation('common')
   const router = useRouter()
@@ -1467,9 +1470,10 @@ export default function ProductPage({
     product.description
   const isService = productType === 'uslugi'
   const isMedicine = productType === 'medicines' || product.product_type === 'medicines'
-  // Лекарства: цена и кнопка заявки не идут в сниппеты и автоисточник Google Merchant Center
+  // Лекарства и товары бренда вне товарных площадок (marketplaceExcluded): цена и кнопка заявки
+  // не идут в сниппеты и автоисточник Google Merchant Center
   // (data-nosnippet — способ из справки Google; работает на div/span/section).
-  const medicineNoSnippet = isMedicine ? { 'data-nosnippet': '' } : {}
+  const medicineNoSnippet = isMedicine || marketplaceExcluded ? { 'data-nosnippet': '' } : {}
   const isSupplement = productType === 'supplements' || product.product_type === 'supplements'
   // Товар не из Турции (Myvitamins — Великобритания): страна на странице не упоминается
   const fromTurkey = shipsFromTurkey(originCountryCode)
@@ -1622,6 +1626,7 @@ export default function ProductPage({
       isMedicine,
       isSupplement,
       canAddToCart: product.can_add_to_cart,
+      marketplaceExcluded,
     })
       ? {
         '@type': 'Offer',
@@ -1733,7 +1738,7 @@ export default function ProductPage({
         <meta property="og:title" content={metaTitle} />
         <meta property="og:description" content={metaDescription} />
         <meta property="og:url" content={canonicalUrl} />
-        <meta property="og:type" content={isService || isMedicine ? 'website' : 'product'} />
+        <meta property="og:type" content={isService || isMedicine || marketplaceExcluded ? 'website' : 'product'} />
         <meta property="og:image" content={previewImage} />
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content={metaTitle} />
@@ -2184,6 +2189,15 @@ export default function ProductPage({
                   <p>
                     <span className="font-medium" style={{ color: theme === 'dark' ? '#E5E7EB' : '#374151' }}>{t('brand', 'Бренд')}: </span>
                     {getLocalizedBrandName(product.brand.slug || '', product.brand.name, t, product.brand.translations, router.locale)}
+                  </p>
+                )}
+                {/* Не официальный представитель бренда; в сниппет поисковика строка не идёт */}
+                {showBrandNotice({ productType, brand: product.brand }) && (
+                  <p data-nosnippet className="text-xs leading-snug opacity-80">
+                    {t('brand_notice_text', 'Mudaroba не является официальным представителем бренда.')}{' '}
+                    <Link href={RIGHTS_HOLDERS_PATH} className="underline hover:text-[var(--accent)]">
+                      {t('brand_notice_link', 'Правообладателям')}
+                    </Link>
                   </p>
                 )}
                 {/* Артикул / SKU */}
@@ -3405,6 +3419,7 @@ export const getServerSideProps: GetServerSideProps = async (ctx) => {
         drugGroup: body.drug_group?.slug ? body.drug_group : null,
         shippingRates: body.shipping_rates && typeof body.shipping_rates === 'object' ? body.shipping_rates : null,
         originCountryCode: typeof body.origin_country_code === 'string' && body.origin_country_code ? body.origin_country_code : 'TR',
+        marketplaceExcluded: body.marketplace_excluded === true,
       },
     }
   } catch (err) {

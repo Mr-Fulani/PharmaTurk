@@ -11,6 +11,7 @@ YML-фид (Yandex Market Language) для ВК Маркета и Яндекс.�
 лимитов ВК (8 МБ / 15 000 товаров) делится на части ``?part=N``.
 Подкатегории эндпоинт отдаёт потоком на лету (``iter_yml_feed``), без деления.
 Лекарства и книги в фиды не попадают (решение владельца, ``BLOCKED_PRODUCT_TYPES``).
+Товары бренда с галочкой «Не выгружать на товарные площадки» — тоже.
 Товар без русского названия или описания (турецкий текст источника) — тоже.
 
 Особенности фида:
@@ -249,6 +250,8 @@ def _feed_scope(category_slug: str):
         .exclude(medicine_item__import_restricted_countries__gt="")  # не рекламируем (TD-024)
         .exclude(product_type__in=BLOCKED_PRODUCT_TYPES)
         .exclude(category_id__in=blocked_ids)
+        # Галочка бренда «Не выгружать на товарные площадки» (Myvitamins, решение владельца 31.12.2026)
+        .exclude(brand__exclude_from_marketplaces=True)
         .select_related("brand", "category", "price_info")
         .prefetch_related(*product_prefetches)
         .distinct()
