@@ -59,3 +59,20 @@ test('«Конфиденциальность»: без «не передаём �
   assert.match(locales.ru.privacy_info_desc, /support@mudaroba\.com/)
   assert.match(locales.en.privacy_info_desc, /support@mudaroba\.com/)
 })
+
+test('страницы не обещают «оригинальные препараты», «официальных дистрибьюторов», «безопасную оплату»', async () => {
+  // Решение владельца 01.01.2027: правятся только страницы; шаблон описаний карточек не трогаем.
+  const banned = /оригинальн\w* препарат|официальн\w* дистрибьютор|лицензированн\w* аптек|безопасная оплата|100% защита|256-бит|original medicines|official distributors|licensed (turkish )?pharmac|authentic sourcing|secure payment/i
+  for (const file of ['src/pages/[slug].tsx', 'src/pages/delivery/index.tsx', 'src/content/istanbulDelivery.js', 'src/components/HowToOrderGuide.tsx']) {
+    assert.doesNotMatch(await read(file), banned, file)
+  }
+  for (const locale of ['ru', 'en']) {
+    for (const key of ['hto_source_turkey_text', 'payment_methods', 'payment_cards', 'delivery_payment_text1', 'delivery_payment_text2', 'delivery_payment_security']) {
+      assert.doesNotMatch(locales[locale][key], banned, `${locale}.${key}`)
+    }
+  }
+  assert.equal(locales.ru.payment_methods, 'Оплата')
+  assert.equal(locales.en.payment_methods, 'Payment')
+  // Оплату картой через менеджера сайт принимает (ответ владельца 31.12.2026) — строка остаётся
+  assert.equal(locales.ru.payment_cards, 'Банковские карты и переводы')
+})

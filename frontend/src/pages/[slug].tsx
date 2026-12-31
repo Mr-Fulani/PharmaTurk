@@ -140,8 +140,8 @@ export default function GenericStaticPage({ pageData, pageLocale }: GenericStati
   const aboutHighlights = normalizedLocale === 'en'
     ? [
       {
-        title: 'Authentic sourcing',
-        text: 'Licensed pharmacies, official distributors, and curated Turkish brands.',
+        title: 'Purchased on request',
+        text: 'Products are purchased from sellers in Turkey for your request.',
       },
       {
         title: 'Careful logistics',
@@ -154,8 +154,8 @@ export default function GenericStaticPage({ pageData, pageLocale }: GenericStati
     ]
     : [
       {
-        title: 'Проверенные поставки',
-        text: 'Лицензированные аптеки, официальные дистрибьюторы и отобранные турецкие бренды.',
+        title: 'Закупка под заявку',
+        text: 'Товар под вашу заявку закупается у продавцов в Турции.',
       },
       {
         title: 'Бережная логистика',
