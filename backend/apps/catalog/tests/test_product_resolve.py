@@ -176,6 +176,9 @@ class TestBuildResolveResponse:
         ), patch(
             "apps.catalog.services.product_resolve.build_origin_country_code",
             return_value="TR",
+        ), patch(
+            "apps.catalog.services.product_resolve.build_marketplace_excluded",
+            return_value=False,
         ):
             resp = build_resolve_response(req, "item")
         assert resp.status_code == status.HTTP_200_OK
@@ -186,6 +189,7 @@ class TestBuildResolveResponse:
         assert resp.data["related_links"] == [{"name": "Other", "path": "/product/other"}]
         assert resp.data["drug_group"] == {"slug": "item", "name": "Item", "latin": "ITEM"}
         assert resp.data["origin_country_code"] == "TR"
+        assert resp.data["marketplace_excluded"] is False
 
 
 @pytest.mark.django_db
@@ -685,3 +689,54 @@ def test_resolve_api_origin_country_code_turkey_by_default_and_gb_for_myvitamins
 
     assert turkish_body["origin_country_code"] == "TR"
     assert british_body["origin_country_code"] == "GB"
+
+
+@pytest.mark.django_db
+def test_resolve_api_marketplace_excluded_follows_brand_flag():
+    """«Не выгружать на товарные площадки» у бренда — признак в resolve; у остальных его нет."""
+    from rest_framework.test import APIClient
+
+    suffix = uuid.uuid4().hex[:8]
+    excluded_brand = Brand.objects.create(
+        name=f"Excluded {suffix}", slug=f"excluded-{suffix}", exclude_from_marketplaces=True
+    )
+    usual_brand = Brand.objects.create(name=f"Usual {suffix}", slug=f"usual-{suffix}")
+    excluded = SupplementProduct.objects.create(
+        name="БАД вне площадок", slug=f"supp-off-{suffix}", price=10, currency="GBP", brand=excluded_brand
+    )
+    usual = SupplementProduct.objects.create(
+        name="Обычный БАД", slug=f"supp-on-{suffix}", price=10, currency="TRY", brand=usual_brand
+    )
+    no_brand = SupplementProduct.objects.create(
+        name="БАД без бренда", slug=f"supp-nobrand-{suffix}", price=10, currency="TRY"
+    )
+
+    client = APIClient()
+
+    def flag(product):
+        return client.get(f"/api/catalog/products/resolve/{product.slug}").json()["marketplace_excluded"]
+
+    assert flag(excluded) is True
+    assert flag(usual) is False
+    assert flag(no_brand) is False
+
+
+@pytest.mark.django_db
+def test_myvitamins_migration_sets_flag_only_for_that_brand():
+    import importlib
+
+    from django.apps import apps as django_apps
+
+    suffix = uuid.uuid4().hex[:8]
+    Brand.objects.filter(slug="myvitamins").delete()
+    myvitamins = Brand.objects.create(name="Myvitamins", slug="myvitamins")
+    other = Brand.objects.create(name=f"Other {suffix}", slug=f"other-{suffix}")
+
+    importlib.import_module("apps.catalog.migrations.0254_myvitamins_off_marketplaces").exclude_myvitamins(
+        django_apps, None
+    )
+
+    myvitamins.refresh_from_db()
+    other.refresh_from_db()
+    assert myvitamins.exclude_from_marketplaces is True
+    assert other.exclude_from_marketplaces is False

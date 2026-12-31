@@ -14,6 +14,8 @@
     OfferShippingDetails (см. build_shipping_rates); у мебели, лекарств и услуг None.
   - origin_country_code: str — страна, из которой товар едет: «TR» у всего каталога, «GB» у
     Myvitamins (см. build_origin_country_code); не «TR» — страница не пишет «из Турции».
+  - marketplace_excluded: bool — бренд товара не выгружается на товарные площадки
+    (см. build_marketplace_excluded): страница не отдаёт цену в товарной разметке.
   - redirect_permanent: bool — false, когда canonical_path ведёт со скрытого дубля на
     показанный (шаг 5): фронт отдаёт временный редирект, а не 301.
   - redirect_active_variant_slug: str — цвет показанной карточки для такого редиректа.
@@ -447,6 +449,20 @@ def build_origin_country_code(slug: str) -> str:
     return (code if isinstance(code, str) else "").strip().upper() or "TR"
 
 
+def build_marketplace_excluded(slug: str) -> bool:
+    """У бренда товара стоит «Не выгружать на товарные площадки» (``Brand.exclude_from_marketplaces``).
+
+    Страница такого товара не отдаёт цену в товарной разметке, чтобы Google не брал её в Покупки.
+    """
+    from apps.catalog.models import Product
+
+    return bool(
+        Product.objects.filter(slug=slug)
+        .values_list("brand__exclude_from_marketplaces", flat=True)
+        .first()
+    )
+
+
 def build_resolve_response(request: HttpRequest | DrfRequest, slug: str) -> Response:
     resolved = resolve_product_payload(request, slug)
     duplicate_variant_slug = None
@@ -482,6 +498,7 @@ def build_resolve_response(request: HttpRequest | DrfRequest, slug: str) -> Resp
         ),
         "shipping_rates": build_shipping_rates(product_type),
         "origin_country_code": "TR" if product_type == "uslugi" else build_origin_country_code(str(slug_for_url)),
+        "marketplace_excluded": product_type != "uslugi" and build_marketplace_excluded(str(slug_for_url)),
         "redirect_permanent": duplicate_variant_slug is None,
         "redirect_active_variant_slug": duplicate_variant_slug or "",
     }

@@ -41,6 +41,7 @@ async function buildStaticUrls(today: string, failures: Failures): Promise<Sitem
     ['/delivery', '/delivery', 'monthly', 0.6],
     ['/returns', '/returns', 'monthly', 0.5],
     ['/privacy', '/privacy', 'monthly', 0.4],
+    ['/pravoobladatelyam', '/pravoobladatelyam', 'monthly', 0.3],
     ['/blog', '/blog', 'weekly', 0.6],
   ]
 

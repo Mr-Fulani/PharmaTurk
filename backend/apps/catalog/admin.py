@@ -1158,7 +1158,7 @@ class BrandAdmin(AdminMediaHelpTextMixin, admin.ModelAdmin):
     """Админка для брендов."""
     form = BrandAdminForm
     list_display = ('name', 'slug', 'primary_category_slug', 'margin_percent', 'show_on_homepage', 'homepage_priority', 'is_active', 'created_at')
-    list_filter = ('is_active', 'show_on_homepage', 'primary_category_slug', 'created_at')
+    list_filter = ('is_active', 'show_on_homepage', 'exclude_from_marketplaces', 'primary_category_slug', 'created_at')
     search_fields = ('name', 'slug', 'description')
     ordering = ('-show_on_homepage', 'homepage_priority', 'name')
     prepopulated_fields = {'slug': ('name',)}
@@ -1178,6 +1178,10 @@ class BrandAdmin(AdminMediaHelpTextMixin, admin.ModelAdmin):
             ),
         }),
         (_('Settings'), {'fields': ('is_active',)}),
+        (_('Товарные площадки'), {
+            'fields': ('exclude_from_marketplaces',),
+            'description': _('Google Покупки, ВК, Яндекс. Включите, если товары бренда не должны попадать на площадки; уже попавшие в Google Merchant Center убираются там вручную.'),
+        }),
         (_('Главная страница'), {
             'fields': ('show_on_homepage', 'homepage_priority'),
             'description': _('Включённые бренды показываются первыми в блоке популярных брендов. Меньший приоритет — выше позиция. Остальные места добираются автоматически.'),

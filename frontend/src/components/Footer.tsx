@@ -5,6 +5,7 @@ import { getSingleFlight } from '../lib/api'
 import { buildFooterPagesParams, normalizeFooterLocale, type FooterLocale } from '../lib/footerLocale'
 import Link from 'next/link'
 import { NAV_SECTIONS } from '../lib/sectionNav'
+import { RIGHTS_HOLDERS_PATH } from '../lib/brandNotice'
 
 interface StaticPageLink {
   slug: string
@@ -215,6 +216,7 @@ export default function Footer({ initialSettings }: { initialSettings?: Partial<
               <li><Link href="/dostavka-lekarstv-stambul" className="transition-all duration-200 hover:text-red-600 hover:underline hover:font-medium">{t('footer_istanbul_delivery', 'Доставка лекарств по Стамбулу')}</Link></li>
               <li><Link href="/turetskaya-apteka" className="transition-all duration-200 hover:text-red-600 hover:underline hover:font-medium">{t('footer_turkish_pharmacy', 'Аптеки Турции')}</Link></li>
               <li><Link href="/blog" className="transition-all duration-200 hover:text-red-600 hover:underline hover:font-medium">{t('footer_useful_articles', 'Полезные статьи')}</Link></li>
+              <li><Link href={RIGHTS_HOLDERS_PATH} className="transition-all duration-200 hover:text-red-600 hover:underline hover:font-medium">{t('footer_rights_holders', 'Правообладателям')}</Link></li>
             </ul>
           </div>
           <div className="flex flex-col items-center gap-6 sm:items-start">
