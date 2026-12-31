@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 
 from apps.catalog.currency_models import GlobalCurrencySettings
 from apps.catalog.models import (
+    Brand,
     Category,
     GlobalAttributeKey,
     GlobalAttributeKeyTranslation,
@@ -503,6 +504,26 @@ def test_books_are_never_exported(rub_rate, monkeypatch):
     assert "books" not in yml_feed.prepared_feed_keys()
     assert client.get(FEED_URL, {"category": "books"}).status_code == 404
     assert client.get(FEED_URL, {"category": child.slug}).status_code == 404
+
+
+@pytest.mark.django_db
+def test_brand_excluded_from_marketplaces_stays_out_of_feed(rub_rate):
+    """Галочка бренда «Не выгружать на товарные площадки»: его товаров в фиде нет, остальные на месте."""
+    root_cat = _category("shoes")
+    excluded_brand = Brand.objects.create(
+        name="Excluded", slug=f"excluded-{uuid4().hex[:8]}", exclude_from_marketplaces=True
+    )
+    usual_brand = Brand.objects.create(name="Usual", slug=f"usual-{uuid4().hex[:8]}")
+    excluded = _shoe(root_cat, variants=1)
+    usual = _shoe(root_cat, variants=1)
+    no_brand = _shoe(root_cat, variants=1)
+    Product.objects.filter(pk=excluded.pk).update(brand=excluded_brand)
+    Product.objects.filter(pk=usual.pk).update(brand=usual_brand)
+
+    offers = _offers(_parse(yml_feed.iter_yml_feed(root_cat.slug)))
+    product_ids = {o.attrib["id"].split("v")[0] for o in offers}
+
+    assert product_ids == {str(usual.id), str(no_brand.id)}
 
 
 @pytest.mark.django_db

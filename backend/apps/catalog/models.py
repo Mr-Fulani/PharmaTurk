@@ -1094,6 +1094,15 @@ class Brand(models.Model):
         db_index=True,
         help_text=_("Меньшее число показывается выше. Работает только если включено «Показывать на главной»."),
     )
+    exclude_from_marketplaces = models.BooleanField(
+        _("Не выгружать на товарные площадки"),
+        default=False,
+        help_text=_(
+            "Товары бренда не попадают в фиды для ВК и Яндекса, а страница товара не отдаёт цену "
+            "в товарной разметке — Google не берёт её в Покупки. На сайте и в обычном поиске "
+            "товары остаются."
+        ),
+    )
     card_media = models.FileField(
         _("Медиа для карточки"),
         upload_to=get_brand_card_upload_path,
