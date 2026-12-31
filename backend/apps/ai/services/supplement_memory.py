@@ -78,8 +78,9 @@ LINE_SYSTEM_PROMPT_EN = (
     "«Keep out of the reach of young children» = «Хранить в недоступном для маленьких детей месте», «food "
     "supplement» = «БАД». Вещества — принятыми названиями: «bulking agent» = наполнитель, «anti-caking agent» = "
     "антислёживающий агент, «glazing agent» = глазирователь, «humectant» = влагоудерживающий агент, «gelling "
-    "agent» = желирующий агент, «capsule shell» = оболочка капсулы, «softgel» = мягкая капсула, «gummy» = "
-    "жевательная конфета. «with food» = «во время еды», «on an empty stomach» = «натощак». Единицы — по-русски: "
+    "agent» = желирующий агент, «anti-foaming agent» = пеногаситель, «capsule shell» = оболочка капсулы, "
+    "«softgel» = мягкая капсула, «gummy» = жевательная конфета, «canola oil» = рапсовое масло, «monk fruit» = "
+    "архат (монк-фрут). «with food» = «во время еды», «on an empty stomach» = «натощак». Единицы — по-русски: "
     "мг, мкг, г, мл, МЕ, КОЕ («500ml» = «500 мл»), десятичная запятая («4.6g» = «4,6 г»), проценты — «75 %». "
     "Числа пиши цифрами: «one capsule» = «1 капсула». Латиницей остаются только торговые названия со знаком ® "
     "или ™ («Creapure®») и латинские названия растений и бактерий (Bambusa vulgaris); других английских слов "
@@ -291,9 +292,13 @@ _PROHIBITION_RE = re.compile(r"\w(?:mamali|memeli|mayin|meyin)\w*")  # «kullanm
 _NEGATION_RE = re.compile(_PROHIBITION_RE.pattern + r"|\b(?!pekmez)\w+(?:maz|mez)(?:lar|ler)?\b|\bdegil|onerilmez")
 # Запрет в переводе — «не» при глаголе, а не при деепричастии: «могут применять, не превышая дозу» — разрешение
 # (ревью PR #313); так же «not exceeding».
-_RU_PROHIBITION_WORDS_RE = re.compile(r"нельзя|запрещ|противопоказ|избега|недопуст", re.IGNORECASE)
+# «Непригоден для вегетарианцев» / «Unsuitable for vegetarians» — тоже запрет (пилот английского источника 31.12.2026: верный
+# перевод «Not suitable for vegetarians.» отклонялся, и блок «Предупреждения» не показывался).
+_RU_PROHIBITION_WORDS_RE = re.compile(
+    r"нельзя|запрещ|противопоказ|избега|недопуст|непригод|(?<![а-яё])неподходящ", re.IGNORECASE
+)
 _RU_NOT_RE = re.compile(r"(?<![а-яё])не\s+([а-яё]+)", re.IGNORECASE)
-_EN_PROHIBITION_WORDS_RE = re.compile(r"\b(?:no|never|avoid|cannot)\b|n't", re.IGNORECASE)
+_EN_PROHIBITION_WORDS_RE = re.compile(r"\b(?:no|never|avoid|cannot|unsuitable|inappropriate|unfit)\b|n't", re.IGNORECASE)
 _EN_NOT_RE = re.compile(r"\bnot\s+(\w+)", re.IGNORECASE)
 
 
@@ -403,6 +408,9 @@ def _english_line_problems(source: str, ru: str, en: str) -> list[str]:
         or not re.search(r"[А-Яа-яЁё]", ru)
     ):
         problems.append("ru_untranslated")
+    # Вещество словаря переведено иначе: «Monkfruit Extract» — «экстракт плодов монаха» (пилот 31.12.2026).
+    if supplement_glossary.missing_terms(source, ru, en):
+        problems.append("supplement_ingredient_mistranslated")
     problems.extend(_ru_form_problems(ru))
     if _EN_SOURCE_NEGATION_RE.search(low) and not _negated(ru, en):
         problems.append("negation_lost")

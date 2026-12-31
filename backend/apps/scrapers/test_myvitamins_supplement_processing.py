@@ -128,6 +128,13 @@ def test_seo_of_a_non_turkish_source_does_not_mention_a_country():
     assert seo["ru"]["seo_title"] == "Myvitamins Коллаген, 90 капсул — купить"
     assert seo["en"]["seo_title"] == "Myvitamins Collagen, 90 capsules — buy online"
     assert seo["ru"]["seo_description"].startswith("Myvitamins Коллаген, 90 капсул. ")
+    # Срок доставки «3–14 дней» — турецкий: у товара из другой страны его нет (решение владельца 31.12.2026).
+    assert seo["ru"]["seo_description"] == "Myvitamins Коллаген, 90 капсул. Описание и состав на русском. Заявка менеджеру."
+    assert seo["en"]["seo_description"].endswith(" Send a request.")
+    with_usage = sc.build_seo("Myvitamins", "", PRODUCT, pack, usage=True, from_turkey=False)
+    assert with_usage["ru"]["seo_description"].endswith("состав и способ применения. Заявка менеджеру.")
+    for locale in ("ru", "en"):
+        assert "3–14" not in seo[locale]["seo_description"] + with_usage[locale]["seo_description"]
     for locale in ("ru", "en"):
         text = " ".join([seo[locale]["seo_title"], seo[locale]["seo_description"], *seo[locale]["keywords"]])
         assert "Турци" not in text and "Turkey" not in text and "Британ" not in text and "UK" not in text
@@ -143,6 +150,7 @@ def test_seo_of_turkish_sources_is_unchanged():
 
     assert seo == sc.build_seo("Myvitamins", "", PRODUCT, pack, from_turkey=True)
     assert seo["ru"]["seo_title"] == "Myvitamins Коллаген, 90 капсул — купить из Турции"
+    assert seo["ru"]["seo_description"].endswith("Заявка менеджеру, доставка 3–14 дней.")
     assert seo["en"]["seo_title"] == "Myvitamins Collagen, 90 capsules — buy from Turkey"
     assert "коллаген из Турции" in seo["ru"]["keywords"]
 
