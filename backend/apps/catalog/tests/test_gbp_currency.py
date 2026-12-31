@@ -223,7 +223,7 @@ def test_gbp_product_is_served_in_shop_currencies(gbp_rates, no_product_markup):
 
     assert data["price"] == Decimal("880.00")
     assert data["currency"] == "RUB"
-    assert set(data["prices_in_currencies"]) == {"RUB", "USD", "KZT", "EUR", "TRY", "GBP", "USDT"}
+    assert set(data["prices_in_currencies"]) == {"RUB", "USD", "KZT", "EUR", "TRY", "USDT"}
 
     price_info = ProductPrice.objects.get(product=product)
     assert price_info.base_currency == "GBP"
@@ -403,10 +403,6 @@ def test_buyer_sees_turkish_and_british_prices_in_pounds(shop):
     assert _public(shop.turkish, "GBP") == ("2.20", "3.30", "GBP")
     # британский товар в своей валюте: пары GBP-GBP нет — цена источника
     assert _public(shop.british, "GBP") == ("8.00", "10.00", "GBP")
-
-    request = APIRequestFactory().get("/", HTTP_X_CURRENCY="GBP")
-    data = ProductSerializer(shop.turkish, context={"request": request}).data
-    assert data["prices_in_currencies"]["GBP"]["price_with_margin"] == Decimal("2.20")
 
 
 @pytest.mark.django_db

@@ -2071,7 +2071,7 @@ class ProductSerializer(_LocalizedSeoMethodsMixin, serializers.ModelSerializer):
         if obj.price is None:
             return {}
         prices = {}
-        for currency in ("RUB", "USD", "KZT", "EUR", "TRY", "GBP", "USDT"):
+        for currency in ("RUB", "USD", "KZT", "EUR", "TRY", "USDT"):
             try:
                 price = self._live_currency_price(obj, currency)
                 if price:

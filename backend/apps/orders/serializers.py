@@ -1284,7 +1284,7 @@ class CartItemSerializer(serializers.ModelSerializer):
     def get_prices_in_currencies(self, obj):
         """Получает актуальные публичные цены во всех валютах."""
         prices = {}
-        for currency in ("RUB", "USD", "KZT", "EUR", "TRY", "GBP", "USDT"):
+        for currency in ("RUB", "USD", "KZT", "EUR", "TRY", "USDT"):
             try:
                 data = self._get_live_currency_data(obj, currency)
                 if data:

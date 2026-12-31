@@ -172,8 +172,7 @@ EUR-RUB: 12.00% - евро в рублях
 
 Где перечислены валюты покупателя (добавляя следующую, пройти все): `BUYER_CURRENCIES` в
 `frontend/src/lib/price.ts` (шапка, меню телефона, профиль) и флаг в `CurrencyIcon`
-(`DotMenu.tsx`), `User.currency` (+ миграция), `get_supported_currencies`, списки в
-`get_prices_in_currencies` (`catalog/serializers.py`, `orders/serializers.py`),
+(`DotMenu.tsx`), `User.currency` (+ миграция), `get_supported_currencies`,
 `_resolve_price_filter_expression`, `_CURRENCY_SYMBOLS` в `orders/cart_reminders.py`.
 
 Где перечислены валюты источника (добавляя следующую, пройти все):
