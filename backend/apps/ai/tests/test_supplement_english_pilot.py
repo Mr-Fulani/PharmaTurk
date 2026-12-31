@@ -290,3 +290,36 @@ def test_mixed_case_of_composition_components_becomes_lower_case():
     blocks.en = {"composition": ["Glucose Syrup", "Gelling Agent (Pectin)"]}
     blocks.parts = {"composition": ["a", "b"]}
     assert sc.memory_block_texts(blocks, "ru") == ["Состав: Глюкозный сироп, Желирующий агент (пектин)."]
+
+
+# --- переобработка на проде после выпуска (31.12.2026) -----------------------------
+
+def test_line_words_are_cut_from_the_brand():
+    name = "Myvitamins Hair, Skin and Nails Gummies Strawberry (Vegan) 60 Gummies"
+
+    assert sg.brand_before_line("Myvitamins Hair, Skin and Nails", name) == "Myvitamins"
+    assert sg.brand_before_line("Myvitamins Hair", name) == "Myvitamins"
+    assert sg.brand_before_line("Myvitamins", name) == "Myvitamins"
+    # Без линейки в названии бренд не меняется, в том числе турецкий из нескольких слов.
+    assert sg.brand_before_line("ZADE VITAL", "ZADE VITAL A VITAMINI KAPSUL 500 mg") == "ZADE VITAL"
+    assert sg.brand_before_line("OCEAN SMART GUMMIES DEFENCE", "OCEAN SMART GUMMIES DEFENCE C VITAMINI 60 tablet") == (
+        "OCEAN SMART GUMMIES DEFENCE"
+    )
+
+
+@pytest.mark.django_db
+def test_line_title_when_the_model_puts_the_line_into_the_brand(settings):
+    """32651 на проде: бренд модели «Myvitamins Hair, Skin and Nails», название — «… Витамины для волос…»."""
+    answer = _answer(
+        "Витамины для волос, кожи и ногтей, жевательные конфеты с клубникой (веганские)",
+        "Hair, Skin and Nails Vitamins Strawberry Vegan",
+    )
+    answer["brand"] = "Myvitamins Hair, Skin and Nails"
+
+    content = _run("Myvitamins Hair, Skin and Nails Gummies Strawberry (Vegan) 60 Gummies", answer, settings)
+
+    assert content["ru"]["generated_title"] == (
+        f"Myvitamins {LINE_RU}, клубника, веганский, 60 жевательных конфет"
+    )
+    assert content["en"]["generated_title"] == "Myvitamins Hair, Skin and Nails, Strawberry, Vegan, 60 gummies"
+    assert content["ru"]["seo_title"] == f"Myvitamins {LINE_RU} — купить"
