@@ -823,6 +823,9 @@ def _block_wording(value: str, locale: str = "ru") -> str:
     return _ACRONYMS_RE.sub(lambda m: m.group(1).upper(), value)
 
 
+_COMPONENT_CAPITAL_RE = re.compile(r"^[А-ЯЁ](?=[а-яё])")
+
+
 def memory_block_texts(
     blocks: "supplement_memory.SupplementBlocks", locale: str, source_name: str = ""
 ) -> list[str]:
@@ -854,6 +857,11 @@ def memory_block_texts(
         values = [_block_wording(value, locale) for value in values]
         title = supplement_memory.BLOCK_TITLES[kind][0 if locale == "ru" else 1]
         if kind in ("composition", "excipients"):
+            if locale == "ru" and any(re.match(r"[а-яё]", value) for value in values):
+                # Смешанный регистр — к строчному: модель возвращает компоненты то с заглавной, то со строчной
+                # («вода, витамин C, Желирующий агент»). Блок целиком с заглавных и обозначения («DL-альфа-токоферол»)
+                # не трогаются.
+                values = [_COMPONENT_CAPITAL_RE.sub(lambda m: m.group(0).lower(), value) for value in values]
             body = ", ".join(value.rstrip(" .") for value in values) + "."
         else:
             body = " ".join(value if value[-1:] in ".!?" else f"{value}." for value in values)
@@ -932,7 +940,8 @@ def build_description(
     cleaned = [clean_paragraph(item, source_name, covered, locale) for item in items]
     cleaned = [item for item in cleaned if item]
     first_word = _intro_brand(brand).split(" ")[0].lower()
-    if cleaned and intro and first_word and first_word not in " ".join(cleaned).lower():
+    # Блоки без единой фразы о товаре — тоже: строка кодом называет товар.
+    if intro and first_word and (cleaned or blocks) and first_word not in " ".join(cleaned).lower():
         cleaned.insert(0, intro)
     # Все предложения модели выпали — блоки памяти и дисклеймер остаются (ревью #327: так пустели STREPSILS, ANTI).
     if not cleaned and not blocks:
@@ -970,7 +979,8 @@ _PIECE_COUNT_RE = re.compile(
     re.IGNORECASE,
 )
 # Порция в той же фразе — не фасовка: «… по 2 капсулы в день», «take 2 softgels daily» (ревью #328).
-_PORTION_BEFORE_RE = re.compile(r"(?:\bпо|\btake|\btakes|\btaken)\s*$", re.IGNORECASE)
+# «30 servings of 2 gummies» — тоже порция (прогон семи карточек английского источника 31.12.2026).
+_PORTION_BEFORE_RE = re.compile(r"(?:\bпо|\btake|\btakes|\btaken|\bservings? of)\s*$", re.IGNORECASE)
 _PORTION_AFTER_RE = re.compile(
     r"^\s*\w*\s*(?:в день|в сутки|daily|a day|per day|per serving|на порцию|за раз|на при[её]м|per dose|per intake|"
     r"=\s*\d*\s*(?:порц|serving))",

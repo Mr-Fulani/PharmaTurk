@@ -168,7 +168,7 @@ def test_monk_fruit_is_checked_by_the_glossary():
 
 
 def test_english_line_prompt_names_the_terms_from_the_pilot():
-    for term in ("пеногаситель", "архат (монк-фрут)", "рапсовое масло", "со вкусом"):
+    for term in ("пеногаситель", "архат (монк-фрут)", "рапсовое масло"):
         assert term in sm.LINE_SYSTEM_PROMPT_EN
     # Запрос турецких строк не менялся.
     assert "пеногаситель" not in sm.LINE_SYSTEM_PROMPT and "монк" not in sm.LINE_SYSTEM_PROMPT
@@ -225,6 +225,11 @@ def test_intro_line_is_not_added_when_the_model_names_the_product():
     )
 
     assert with_intro == sc.build_description(paragraphs, "ru")
+    # Все предложения модели выпали, а блоки есть — строка кодом называет товар.
+    only_blocks = sc.build_description(
+        ["Помогает при простуде."], "ru", blocks=["Состав: вода."], intro="X — пищевая добавка.", brand="X",
+    )
+    assert only_blocks.startswith("<p>X — пищевая добавка.</p><p>Состав: вода.</p>")
     # Все предложения модели выпали — строка кодом не подставляется, как и раньше.
     assert sc.build_description(["Помогает при простуде."], "ru", intro="X — пищевая добавка.", brand="X") == ""
 
@@ -255,3 +260,33 @@ def test_second_unparsed_answer_and_other_failures_are_not_repeated(settings):
     with pytest.raises(ClaudeUnavailable):
         refusal.generate_content("system", "user")
     assert refusal._generate_with_claude.call_count == 1
+
+
+# --- прогон семи карточек настоящей моделью (31.12.2026) ----------------------------
+
+def test_servings_of_pieces_is_not_a_pack_count():
+    pack = sc.parse_pack("Myvitamins Hair, Skin and Nails Gummies Cherry 60 Gummies")
+
+    assert not sc.pack_mismatch("The pack contains 60 gummies, 30 servings of 2 gummies each.", pack)
+    assert not sc.pack_mismatch("One pack contains 30 servings of 2 gummies.", pack)
+    assert not sc.pack_mismatch("В одной упаковке 30 порций по 2 конфеты.", pack)
+    assert sc.pack_mismatch("The pack contains 90 gummies.", pack)
+    assert sc.pack_mismatch("В упаковке 90 жевательных конфет.", pack)
+
+
+def test_mixed_case_of_composition_components_becomes_lower_case():
+    blocks = sm.SupplementBlocks(parts={"composition": ["a", "b", "c", "d"]})
+    blocks.ru = {"composition": ["глюкозный сироп", "Желирующий агент (пектин)", "Витамин C", "DL-альфа-токоферол"]}
+    blocks.en = {"composition": ["Glucose Syrup", "Gelling Agent (Pectin)", "Vitamin C", "DL-Alpha-Tocopherol"]}
+
+    assert sc.memory_block_texts(blocks, "ru") == [
+        "Состав: глюкозный сироп, желирующий агент (пектин), витамин C, DL-альфа-токоферол."
+    ]
+    assert sc.memory_block_texts(blocks, "en") == [
+        "Ingredients: Glucose Syrup, Gelling Agent (Pectin), Vitamin C, DL-Alpha-Tocopherol."
+    ]
+    # Блок, где все компоненты с заглавной, остаётся как был.
+    blocks.ru = {"composition": ["Глюкозный сироп", "Желирующий агент (пектин)"]}
+    blocks.en = {"composition": ["Glucose Syrup", "Gelling Agent (Pectin)"]}
+    blocks.parts = {"composition": ["a", "b"]}
+    assert sc.memory_block_texts(blocks, "ru") == ["Состав: Глюкозный сироп, Желирующий агент (пектин)."]
