@@ -1090,10 +1090,11 @@ _SEO_TEXTS = {
 }
 
 
-# Товар не из Турции: страна в SEO не упоминается (решение владельца 28.12.2026, Myvitamins).
+# Товар не из Турции: страна в SEO не упоминается (решение владельца 28.12.2026, Myvitamins) и срок доставки
+# не называется — «3–14 дней» относится к Турции (решение владельца 31.12.2026).
 _SEO_TEXTS_NO_COUNTRY = {
-    "ru": {"buy": " — купить", "turkey": "", "keyword_turkey": ""},
-    "en": {"buy": " — buy online", "turkey": "", "keyword_turkey": ""},
+    "ru": {"buy": " — купить", "turkey": "", "keyword_turkey": "", "order": "Заявка менеджеру."},
+    "en": {"buy": " — buy online", "turkey": "", "keyword_turkey": "", "order": "Send a request."},
 }
 
 
