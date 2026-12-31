@@ -131,7 +131,7 @@ export default function DeliveryPage({ pageData, footerSettings }: { pageData: a
                     <div className="h-px w-full bg-gradient-to-r from-transparent via-gray-200 to-transparent dark:via-gray-700 mb-16"></div>
 
                     {/* Блок оплаты */}
-                    <h2 className="text-2xl font-bold text-main mb-6 text-center">{t('payment_methods', 'Безопасная оплата')}</h2>
+                    <h2 className="text-2xl font-bold text-main mb-6 text-center">{t('payment_methods', 'Оплата')}</h2>
                     <div className="grid gap-8 md:grid-cols-2">
                         <div className="flex gap-4 items-start">
                             <div className="flex-shrink-0 mt-1 h-12 w-12 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 dark:bg-orange-900/30 dark:text-orange-400">
@@ -139,7 +139,7 @@ export default function DeliveryPage({ pageData, footerSettings }: { pageData: a
                             </div>
                             <div>
                                 <h4 className="text-lg font-bold text-main mb-1">{t('payment_cards', 'Банковские карты и переводы')}</h4>
-                                <p className="text-sm text-main/70">{t('delivery_payment_text1', 'Вы можете оплатить заказ банковской картой (Visa, Mastercard, UnionPay), банковским переводом или криптовалютой напрямую.')}</p>
+                                <p className="text-sm text-main/70">{t('delivery_payment_text1', 'Оплата на сайте не требуется: после заявки менеджер свяжется с вами, подтвердит итоговую сумму и согласует удобный способ оплаты.')}</p>
                             </div>
                         </div>
 
@@ -148,8 +148,8 @@ export default function DeliveryPage({ pageData, footerSettings }: { pageData: a
                                 <ShieldCheck className="w-6 h-6" />
                             </div>
                             <div>
-                                <h4 className="text-lg font-bold text-main mb-1">{t('delivery_payment_security', '100% Защита платежей')}</h4>
-                                <p className="text-sm text-main/70">{t('delivery_payment_text2', 'Все платежи надежно защищены современными 256-битными системами шифрования. Мы никогда не храним данные ваших карт на серверах.')}</p>
+                                <h4 className="text-lg font-bold text-main mb-1">{t('delivery_payment_security', 'Безопасность данных')}</h4>
+                                <p className="text-sm text-main/70">{t('delivery_payment_text2', 'Мы не запрашиваем и не храним данные банковских карт на сайте.')}</p>
                             </div>
                         </div>
                     </div>

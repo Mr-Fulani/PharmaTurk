@@ -122,7 +122,7 @@ export const ISTANBUL_DELIVERY = {
     },
     trustTitle: 'Почему нам доверяют',
     trust: [
-      { icon: 'badge', title: 'Оригинальные препараты', text: 'Покупаем в лицензированных аптеках Турции — в заводской упаковке.' },
+      { icon: 'badge', title: 'Из аптек Турции', text: 'Покупаем в аптеках Турции — в заводской упаковке.' },
       { icon: 'wallet', title: 'Без сюрпризов', text: 'Цену препарата и доставки называем до покупки. Платите только согласованную сумму.' },
       { icon: 'languages', title: 'На вашем языке', text: 'Менеджер на русском поможет подобрать турецкий аналог по действующему веществу.' },
       { icon: 'shield', title: 'Конфиденциально', text: 'Данные заказа и рецепта видят только менеджер и курьер.' },
@@ -263,7 +263,7 @@ export const ISTANBUL_DELIVERY = {
     },
     trustTitle: 'Why people trust us',
     trust: [
-      { icon: 'badge', title: 'Original medicines', text: 'Bought from licensed Turkish pharmacies, in the original package.' },
+      { icon: 'badge', title: 'From Turkish pharmacies', text: 'Bought from Turkish pharmacies, in the manufacturer’s packaging.' },
       { icon: 'wallet', title: 'No surprises', text: 'We confirm the price of the medicine and delivery before purchase. You pay only the agreed amount.' },
       { icon: 'languages', title: 'No Turkish needed', text: 'A manager helps you find a Turkish equivalent by active ingredient.' },
       { icon: 'shield', title: 'Confidential', text: 'Order and prescription details are seen only by the manager and the courier.' },

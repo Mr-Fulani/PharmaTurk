@@ -94,7 +94,7 @@ export default function HowToOrderGuide({ faqs, contacts }: { faqs: HowToOrderFa
   ]
 
   const sources = [
-    { Icon: MapPinIcon, title: t('hto_source_turkey_title', 'Турция'), text: t('hto_source_turkey_text', 'Оригинальные препараты турецких и международных производителей из аптек и от дистрибьюторов Турции.'), href: '/categories/medicines', link: t('hto_source_turkey_link', 'Каталог лекарств') },
+    { Icon: MapPinIcon, title: t('hto_source_turkey_title', 'Турция'), text: t('hto_source_turkey_text', 'Препараты турецких и международных производителей из аптек и от дистрибьюторов Турции.'), href: '/categories/medicines', link: t('hto_source_turkey_link', 'Каталог лекарств') },
     { Icon: GlobeEuropeAfricaIcon, title: t('hto_source_europe_title', 'Европа'), text: t('hto_source_europe_text', 'Препараты, зарегистрированные в странах ЕС, — когда нужного нет в Турции или важен конкретный производитель.'), href: '#sourcing', link: t('hto_source_europe_link', 'Запросить подбор') },
     { Icon: ToothIcon, title: t('hto_source_dental_title', 'Стоматология для клиник'), text: t('hto_source_dental_text', 'Препараты и материалы для стоматологических клиник, которых нет в розничных аптеках.'), href: '#dental', link: t('hto_source_dental_link', 'Подробнее для клиник') },
   ]
