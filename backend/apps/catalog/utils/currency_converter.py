@@ -221,7 +221,7 @@ class CurrencyConverter:
     
     def get_supported_currencies(self) -> list:
         """Получение списка поддерживаемых валют"""
-        return ['TRY', 'RUB', 'KZT', 'USD', 'EUR', 'USDT']
+        return ['TRY', 'RUB', 'KZT', 'USD', 'EUR', 'GBP', 'USDT']
     
     def validate_currency_pair(self, from_currency: str, to_currency: str) -> bool:
         """Проверка поддержки пары валют"""

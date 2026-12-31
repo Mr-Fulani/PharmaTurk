@@ -38,8 +38,8 @@ UNSUBSCRIBE_SALT = "orders.cart-reminders.unsubscribe"
 CLICK_SALT = "orders.cart-reminders.click"
 PLACEHOLDER_EMAIL_SUFFIX = "@mudaroba.local"
 
-_CENT_CURRENCIES = {"USD", "EUR", "USDT"}
-_CURRENCY_SYMBOLS = {"RUB": "₽", "USD": "$", "EUR": "€", "TRY": "₺", "KZT": "₸", "USDT": "₮"}
+_CENT_CURRENCIES = {"USD", "EUR", "GBP", "USDT"}
+_CURRENCY_SYMBOLS = {"RUB": "₽", "USD": "$", "EUR": "€", "GBP": "£", "TRY": "₺", "KZT": "₸", "USDT": "₮"}
 
 # Тексты нейтральные: сайт не продаёт лекарства — «заявка», «консультация», «подбор», без «купить».
 LABELS = {
@@ -117,7 +117,7 @@ def has_telegram(user) -> bool:
 
 
 def format_money(value, currency: str, locale: str) -> str:
-    """Как formatMoney во frontend/src/lib/price.ts: копейки только у USD/EUR/USDT."""
+    """Как formatMoney во frontend/src/lib/price.ts: копейки только у USD/EUR/GBP/USDT."""
     code = (currency or "").upper()
     digits = 2 if code in _CENT_CURRENCIES else 0
     amount = Decimal(str(value or 0)).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)

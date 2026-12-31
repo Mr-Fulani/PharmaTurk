@@ -41,3 +41,10 @@ test('uses currency symbols for public prices', () => {
   assert.equal(money.getCurrencySymbol('GBP'), '£')
   assert.equal(money.getCurrencySymbol('CHF'), 'CHF')
 })
+
+test('buyer can choose the pound in the currency switcher', () => {
+  assert.deepEqual(money.BUYER_CURRENCIES, ['RUB', 'USD', 'EUR', 'GBP', 'TRY', 'KZT', 'USDT'])
+  for (const code of money.BUYER_CURRENCIES) {
+    assert.notEqual(money.getCurrencySymbol(code), code)
+  }
+})

@@ -140,6 +140,18 @@ def _source_price(prices, product):
     return getattr(product, 'price', None), getattr(product, 'currency', None)
 
 
+def _live_price(prices, product, currency):
+    """Цена в валюте покупателя, для которой нет сохранённой цены (фунт): от цены источника."""
+    try:
+        amount, source_currency = _source_price(prices, product)
+        _, _, price_with_margin = currency_converter.convert_price(
+            Decimal(str(amount)), source_currency, currency, apply_margin=True
+        )
+        return price_with_margin
+    except Exception:
+        return None
+
+
 class Cart(models.Model):
     """Корзина товаров пользователя или гостя."""
     user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name="carts", verbose_name=_("Пользователь"))
@@ -201,6 +213,8 @@ class Cart(models.Model):
                 prices = item.product.get_all_prices()
                 if prices and preferred_currency in prices:
                     price = prices[preferred_currency].get('price_with_margin', 0)
+                elif prices and (live_price := _live_price(prices, item.product, preferred_currency)) is not None:
+                    price = live_price
                 elif prices:
                     # Если предпочитаемой валюты нет, используем базовую
                     for currency, data in prices.items():
@@ -550,6 +564,8 @@ class CartItem(models.Model):
             prices = self.product.get_all_prices()
             if prices and preferred_currency in prices:
                 price = prices[preferred_currency].get('price_with_margin', 0)
+            elif prices and (live_price := _live_price(prices, self.product, preferred_currency)) is not None:
+                price = live_price
             elif prices:
                 # Если предпочитаемой валюты нет, используем базовую
                 for currency, data in prices.items():
