@@ -17,7 +17,7 @@ import { buildProductUrl } from '../lib/urls'
 import { useAuth } from '../context/AuthContext'
 import { getLocalizedProductName, ProductTranslation } from '../lib/i18n'
 import { SITE_NAME } from '../lib/siteMeta'
-import { formatPrice } from '../lib/price'
+import { BUYER_CURRENCIES, formatPrice } from '../lib/price'
 
 interface OrderItem {
   id: number
@@ -927,12 +927,9 @@ export default function ProfilePage() {
                       onChange={(e) => handleCurrencyChange(e.target.value)}
                       className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-violet-500"
                     >
-                      <option value="RUB">RUB</option>
-                      <option value="USD">USD</option>
-                      <option value="EUR">EUR</option>
-                      <option value="TRY">TRY</option>
-                      <option value="KZT">KZT</option>
-                      <option value="USDT">USDT</option>
+                      {BUYER_CURRENCIES.map((code) => (
+                        <option key={code} value={code}>{code}</option>
+                      ))}
                     </select>
                   </div>
                   <div className="space-y-3">

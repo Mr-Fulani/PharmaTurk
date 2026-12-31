@@ -12,6 +12,7 @@ import pytest
 from django.apps import apps as django_apps
 from django.core.cache import cache
 from django.core.management import call_command
+from django.http import QueryDict
 from rest_framework.test import APIRequestFactory
 
 from apps.catalog.currency_models import (
@@ -23,16 +24,20 @@ from apps.catalog.currency_models import (
 )
 from apps.catalog.listing_filters import apply_price_filter
 from apps.catalog.management.commands import update_currency_rates as rates_command
-from apps.catalog.models import Product
-from apps.catalog.serializers import ProductSerializer
+from apps.catalog.models import Category, Product, Service
+from apps.catalog.serializers import ProductCardSerializer, ProductSerializer
 from apps.catalog.services import currency_service as legacy_service_module
 from apps.catalog.utils.currency_converter import currency_converter
+from apps.orders.cart_reminders import format_money
+from apps.orders.models import Cart, CartItem
+from apps.orders.serializers import CartSerializer
 from apps.catalog.utils.currency_service import (
     CurrencyRateService,
     _normalize_currency_for_rate,
     clear_rate_memo,
 )
 from apps.scrapers.base.utils import extract_currency
+from apps.users.models import User
 
 # 1 GBP = 100 RUB, 1 USD = 80 RUB, 1 TRY = 2 RUB, 1 KZT = 0.16 RUB
 CBR_RESPONSE = {
@@ -171,8 +176,7 @@ def test_gbp_pair_without_margin_setting_uses_zero(gbp_rates):
 
 
 def test_gbp_is_known_source_currency():
-    # валюта источника, но не валюта витрины: покупателю фунт не предлагается
-    assert "GBP" not in currency_converter.get_supported_currencies()
+    assert "GBP" in currency_converter.get_supported_currencies()
     assert _normalize_currency_for_rate("£") == "GBP"
     Product._meta.get_field("currency").clean("GBP", None)
     ProductPrice._meta.get_field("base_currency").clean("GBP", None)
@@ -295,3 +299,203 @@ def test_migration_copies_try_pair_margins_to_gbp():
         "GBP-USD": Decimal("1.00"),
     }
     assert MarginSettings.objects.get(currency_pair="GBP-KZT").is_active is False
+
+
+@pytest.mark.django_db
+def test_migration_gives_buyer_pound_the_rouble_margins():
+    """Решение владельца 31.12.2026: в фунтах наценка пары — как в рублях."""
+    migration = importlib.import_module("apps.catalog.migrations.0255_gbp_buyer_pair_margins")
+    MarginSettings.objects.create(currency_pair="TRY-RUB", margin_percentage=Decimal("12"))
+    MarginSettings.objects.create(currency_pair="GBP-RUB", margin_percentage=Decimal("10"))
+    MarginSettings.objects.create(currency_pair="USD-RUB", margin_percentage=Decimal("3"))
+
+    migration.copy_rouble_margins_to_pound(django_apps, None)
+    migration.copy_rouble_margins_to_pound(django_apps, None)  # повторный запуск ничего не меняет
+
+    margins = dict(
+        MarginSettings.objects.filter(currency_pair__endswith="-GBP").values_list(
+            "currency_pair", "margin_percentage"
+        )
+    )
+    assert margins == {"TRY-GBP": Decimal("12.00"), "GBP-GBP": Decimal("10.00")}
+
+
+@pytest.mark.django_db
+def test_migration_keeps_existing_pound_pair_and_skips_missing_source():
+    migration = importlib.import_module("apps.catalog.migrations.0255_gbp_buyer_pair_margins")
+    MarginSettings.objects.create(currency_pair="TRY-RUB", margin_percentage=Decimal("12"))
+    MarginSettings.objects.create(currency_pair="TRY-GBP", margin_percentage=Decimal("5"))
+
+    migration.copy_rouble_margins_to_pound(django_apps, None)
+
+    assert MarginSettings.objects.get(currency_pair="TRY-GBP").margin_percentage == Decimal("5.00")
+    assert not MarginSettings.objects.filter(currency_pair="GBP-GBP").exists()  # пары GBP-RUB нет
+
+
+# --- фунт как валюта покупателя --------------------------------------------
+
+
+@pytest.fixture
+def shop(gbp_rates, no_product_markup):
+    """Товар в лирах и товар в фунтах, наценки пар как на проде для RUB."""
+    MarginSettings.objects.create(currency_pair="TRY-RUB", margin_percentage=Decimal("10"))
+    MarginSettings.objects.create(currency_pair="GBP-RUB", margin_percentage=Decimal("10"))
+    MarginSettings.objects.create(currency_pair="TRY-USD", margin_percentage=Decimal("5"))
+    currency_converter.clear_margin_cache()
+    turkish = Product.objects.create(
+        name="Turkish", slug="buyer-try", product_type="accessories", currency="TRY",
+        price=Decimal("100"), old_price=Decimal("150"), is_active=True, is_available=True,
+    )
+    british = Product.objects.create(
+        name="British", slug="buyer-gbp", product_type="accessories", currency="GBP",
+        price=Decimal("8"), old_price=Decimal("10"), is_active=True, is_available=True,
+    )
+    return SimpleNamespace(turkish=turkish, british=british)
+
+
+def _public(product, currency):
+    """(цена, зачёркнутая цена, валюта) — как их получают карточка и список."""
+    request = APIRequestFactory().get("/", HTTP_X_CURRENCY=currency)
+    data = ProductSerializer(product, context={"request": request}).data
+    card = ProductCardSerializer(product, context={"request": request}).data
+    for field in ("price", "old_price_formatted", "currency"):
+        assert card[field] == data[field]
+    old_amount, old_currency = data["old_price_formatted"].split()
+    assert old_currency == data["currency"]
+    return (
+        str(Decimal(str(data["price"])).quantize(Decimal("0.01"))),
+        str(Decimal(old_amount).quantize(Decimal("0.01"))),
+        data["currency"],
+    )
+
+
+def _cart(products, currency):
+    cart = Cart.objects.create(session_key=f"buyer-{currency}", currency=currency)
+    for product in products:
+        CartItem.objects.create(
+            cart=cart, product=product, quantity=2, price=product.price, currency=product.currency,
+        )
+    request = APIRequestFactory().get("/", HTTP_X_CURRENCY=currency)
+    data = CartSerializer(cart, context={"request": request}).data
+    return {
+        "items": [(str(item["price"]), str(item["total"]), item["currency"]) for item in data["items"]],
+        "total": str(Decimal(str(data["total_amount"])).quantize(Decimal("0.01"))),
+        "model_total": str(Decimal(str(cart.total_amount)).quantize(Decimal("0.01"))),
+    }
+
+
+# Цены в валютах, которые были у покупателя до фунта. Числа сняты до правки и не должны
+# измениться ни на копейку: (цена, зачёркнутая цена, валюта).
+EXISTING_CURRENCY_PRICES = {
+    "RUB": {"turkish": ("220.00", "330.00", "RUB"), "british": ("880.00", "1100.00", "RUB")},
+    "USD": {"turkish": ("2.63", "3.94", "USD"), "british": ("10.00", "12.50", "USD")},
+    "EUR": {"turkish": ("2.22", "3.33", "EUR"), "british": ("8.89", "11.11", "EUR")},
+    "TRY": {"turkish": ("100.00", "150.00", "TRY"), "british": ("400.00", "500.00", "TRY")},
+    "KZT": {"turkish": ("1250.00", "1875.00", "KZT"), "british": ("5000.00", "6250.00", "KZT")},
+    "USDT": {"turkish": ("2.58", "3.86", "USDT"), "british": ("10.30", "12.88", "USDT")},
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("currency", sorted(EXISTING_CURRENCY_PRICES))
+def test_existing_buyer_currencies_keep_their_prices(shop, currency):
+    expected = EXISTING_CURRENCY_PRICES[currency]
+
+    assert _public(shop.turkish, currency) == expected["turkish"]
+    assert _public(shop.british, currency) == expected["british"]
+
+
+@pytest.mark.django_db
+def test_existing_buyer_currencies_keep_cart_totals(shop):
+    assert _cart([shop.turkish, shop.british], "RUB") == {
+        "items": [("220.00", "440.00", "RUB"), ("880.00", "1760.00", "RUB")],
+        "total": "2200.00",
+        "model_total": "2200.00",
+    }
+
+
+@pytest.mark.django_db
+def test_existing_buyer_currency_price_filter_is_unchanged(shop):
+    def found(query, currency):
+        request = SimpleNamespace(query_params=QueryDict(query), headers={"X-Currency": currency})
+        return set(apply_price_filter(Product.objects.all(), request).values_list("slug", flat=True))
+
+    assert found("min_price=200&max_price=250", "RUB") == {"buyer-try"}
+    assert found("min_price=800&max_price=900", "RUB") == {"buyer-gbp"}
+    assert found("min_price=9&max_price=11", "USD") == {"buyer-gbp"}
+
+
+@pytest.mark.django_db
+def test_buyer_sees_turkish_and_british_prices_in_pounds(shop):
+    MarginSettings.objects.create(currency_pair="TRY-GBP", margin_percentage=Decimal("10"))
+    currency_converter.clear_margin_cache()
+
+    # 100 лир = 2 фунта, +10 % пары TRY-GBP
+    assert _public(shop.turkish, "GBP") == ("2.20", "3.30", "GBP")
+    # британский товар в своей валюте: пары GBP-GBP нет — цена источника
+    assert _public(shop.british, "GBP") == ("8.00", "10.00", "GBP")
+
+
+@pytest.mark.django_db
+def test_british_price_in_pounds_follows_gbp_gbp_margin(shop):
+    MarginSettings.objects.create(currency_pair="GBP-GBP", margin_percentage=Decimal("10"))
+    currency_converter.clear_margin_cache()
+
+    assert _public(shop.british, "GBP") == ("8.80", "11.00", "GBP")
+
+
+@pytest.mark.django_db
+def test_pound_price_without_pair_margin_is_plain_conversion(shop):
+    """Пары TRY-GBP нет — наценка пары 0 %: цена дешевле, но не ошибка."""
+    assert _public(shop.turkish, "GBP") == ("2.00", "3.00", "GBP")
+
+
+@pytest.mark.django_db
+def test_cart_in_pounds(shop):
+    MarginSettings.objects.create(currency_pair="TRY-GBP", margin_percentage=Decimal("10"))
+    currency_converter.clear_margin_cache()
+
+    assert _cart([shop.turkish, shop.british], "GBP") == {
+        "items": [("2.20", "4.40", "GBP"), ("8.00", "16.00", "GBP")],
+        "total": "20.40",
+        "model_total": "20.40",  # от неё считаются промокоды
+    }
+
+
+@pytest.mark.django_db
+def test_price_filter_in_pounds(shop):
+    MarginSettings.objects.create(currency_pair="TRY-GBP", margin_percentage=Decimal("10"))
+    currency_converter.clear_margin_cache()
+    category = Category.objects.create(name="Fifty", slug="gbp-fifty", margin_percent=Decimal("50"))
+    Product.objects.create(
+        name="Marked", slug="buyer-try-marked", product_type="accessories", currency="TRY",
+        price=Decimal("100"), category=category, is_active=True,
+    )  # 2,20 фунта × 1,5 наценки раздела = 3,30
+    Product.objects.create(
+        name="Sale", slug="buyer-gbp-sale", product_type="accessories", currency="GBP",
+        price=Decimal("30"), old_price=Decimal("20"), is_active=True,
+    )  # действует меньшая из двух цен — 20
+
+    def found(query):
+        request = SimpleNamespace(query_params=QueryDict(query), headers={"X-Currency": "GBP"})
+        return set(apply_price_filter(Product.objects.all(), request).values_list("slug", flat=True))
+
+    assert found("min_price=2&max_price=2.5") == {"buyer-try"}
+    assert found("min_price=3&max_price=3.5") == {"buyer-try-marked"}
+    assert found("min_price=7&max_price=9") == {"buyer-gbp"}
+    assert found("min_price=19&max_price=21") == {"buyer-gbp-sale"}
+    assert found("max_price=1") == set()
+
+
+@pytest.mark.django_db
+def test_service_price_in_pounds(gbp_rates):
+    service = Service.objects.create(
+        name="Consult", slug="gbp-service", price=Decimal("100"), currency="TRY", is_active=True,
+    )
+
+    assert service.get_price("GBP") == Decimal("2.00")
+
+
+def test_pound_is_buyer_currency():
+    User._meta.get_field("currency").clean("GBP", None)
+    assert format_money(Decimal("8.5"), "GBP", "en") == "8.50\xa0£"

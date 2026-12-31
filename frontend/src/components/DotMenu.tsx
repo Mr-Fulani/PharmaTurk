@@ -5,7 +5,7 @@ import { useTranslation } from 'next-i18next'
 import { AnimatePresence, m } from 'framer-motion'
 import { useTheme } from '../context/ThemeContext'
 import { useFavoritesStore } from '../store/favorites'
-import { getCurrencySymbol } from '../lib/price'
+import { BUYER_CURRENCIES, getCurrencySymbol } from '../lib/price'
 import styles from './DotMenu.module.css'
 
 interface DotMenuProps {
@@ -35,7 +35,7 @@ interface MenuItem {
   isCurrency?: boolean
 }
 
-const currencyOptions = ['RUB', 'USD', 'EUR', 'TRY', 'KZT', 'USDT']
+const currencyOptions = BUYER_CURRENCIES
 // Шаг между кружками шире кружка: под каждым стоит подпись, «Избранное» — самая длинная.
 const ITEM_GAP = 58
 const ITEM_SIZE = 40
@@ -412,6 +412,15 @@ export function CurrencyIcon({ code, compact = false }: { code: string; compact?
                 />
               )
             })}
+          </>
+        )}
+        {normalizedCode === 'GBP' && (
+          <>
+            <rect width="32" height="32" fill="#012169" />
+            <path d="M0 0 32 32M32 0 0 32" stroke="#fff" strokeWidth="6.4" />
+            <path d="M0 0 32 32M32 0 0 32" stroke="#c8102e" strokeWidth="2.2" />
+            <path d="M16 0v32M0 16h32" stroke="#fff" strokeWidth="10.6" />
+            <path d="M16 0v32M0 16h32" stroke="#c8102e" strokeWidth="6.4" />
           </>
         )}
         {normalizedCode === 'TRY' && (

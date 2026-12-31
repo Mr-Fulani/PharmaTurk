@@ -12,6 +12,7 @@ import AnimatedLogoutButton from './AnimatedLogoutButton'
 import { useTheme } from '../context/ThemeContext'
 import Cookies from 'js-cookie'
 import DotMenu, { CurrencyIcon, LanguageFlag } from './DotMenu'
+import { BUYER_CURRENCIES } from '../lib/price'
 import ThemeToggle from './ThemeToggle'
 import { buildProductIdentityKey } from '../lib/product'
 import { buildProductUrl } from '../lib/urls'
@@ -55,7 +56,7 @@ export default function Header() {
   const { theme, toggleTheme } = useTheme()
   const isDark = theme === 'dark'
   const prefersReducedMotion = useReducedMotion()
-  const currencyOptions = ['RUB', 'USD', 'EUR', 'TRY', 'KZT', 'USDT']
+  const currencyOptions = BUYER_CURRENCIES
   const logoLetters = 'MUDAROBA'.split('')
   // На телефоне надпись по нажатию не выезжает: ей нет места, она наезжала на значки (решение владельца 30.11.2026).
   const isLogoLabelVisible = !isTouchLogoMode && isLogoHovered
