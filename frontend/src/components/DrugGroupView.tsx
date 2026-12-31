@@ -182,7 +182,7 @@ export default function DrugGroupView({
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-4 text-xs leading-relaxed text-amber-900 dark:border-amber-500/40 dark:bg-amber-900/30 dark:text-amber-100 sm:px-5">
             <p className="mb-2 text-sm font-semibold">{t('important_information', 'Важная информация')}</p>
             <div className="space-y-1.5">
-              <p>{t('medicine_disclaimer_line1', 'Наш сайт не продает лекарства.')}</p>
+              <p>{t('medicine_disclaimer_line1', 'Сведения о лекарствах на сайте справочные.')}</p>
               <p>{t('medicine_disclaimer_line4', 'Указанные цены являются рекомендованными розничными ценами для аптек и могут меняться.')}</p>
               <p>{t('drug_group_doctor_note', 'Препарат применяют по назначению врача. Информация на странице не заменяет консультацию специалиста.')}</p>
             </div>
