@@ -391,6 +391,7 @@ _EN_OVER_AGE_RE = re.compile(
     r"\b(?:over|above|older than)\s+(?:the age of\s+)?\d|\d\s*(?:\+|(?:years?\s+)?and\s+(?:over|above|older))"
 )
 _EN_WITH_FOOD_RE = re.compile(r"\bwith (?:a |your )?(?:food|meals?)\b|\bat mealtimes?\b")
+_EN_TRANSLIT_RE = re.compile(r"бетрув|битрут", re.IGNORECASE)
 _EN_SOURCE_NEGATION_RE = re.compile(r"\b(?:not|never|no|avoid|cannot)\b|n't")
 
 
@@ -408,10 +409,18 @@ def _english_line_problems(source: str, ru: str, en: str) -> list[str]:
         or not re.search(r"[А-Яа-яЁё]", ru)
     ):
         problems.append("ru_untranslated")
+    # Английское слово транслитом: «краситель (бетрувый красный)» — Beetroot Red (пилот 29.12.2026).
+    if _EN_TRANSLIT_RE.search(ru):
+        problems.append("ru_untranslated")
     # Вещество словаря переведено иначе: «Monkfruit Extract» — «экстракт плодов монаха» (пилот 31.12.2026).
     if supplement_glossary.missing_terms(source, ru, en):
         problems.append("supplement_ingredient_mistranslated")
     problems.extend(_ru_form_problems(ru))
+    # «May contain Milk» — «может содержать», а в EN своими словами вышло «Contains traces of milk» (пилот 29.12.2026).
+    if re.search(r"\bmay\b", low) and not (
+        re.search(r"(?i)\b(?:may|might|can|could|possibl\w*)\b", en) and re.search(r"(?i)мож|могут|возможн", ru)
+    ):
+        problems.append("possibility_lost")
     if _EN_SOURCE_NEGATION_RE.search(low) and not _negated(ru, en):
         problems.append("negation_lost")
     with_food, empty = _EN_WITH_FOOD_RE.search(low), "empty stomach" in low
@@ -1052,7 +1061,7 @@ def _finish_parts(parts: dict, hidden: dict, sections: dict, is_excipient) -> tu
 
 LINE_PROBLEMS = (
     "supplement_ingredient_mistranslated", "ru_latin_not_in_source", "ru_untranslated", "number_repeated", "ru_grammar",
-    "negation_lost",
+    "negation_lost", "possibility_lost",
     "meal_timing_mistranslated", "age_mistranslated",
 )
 # Не ошибка перевода, а подозрительный источник: повтор перевода не поможет, нужен человек.
@@ -1095,6 +1104,9 @@ def _translate(
     for unit, values in list(accepted.items()):
         if unit in names:
             values["en"] = unit
+            # Компонент в списке — со строчной: «Состав: Оболочка капсулы (…), Антислёживающие агенты» (пилот
+            # 29.12.2026); «Creapure®» и «L-карнитин» не трогаем.
+            values["ru"] = re.sub(r"^[А-ЯЁ](?=[а-яё])", lambda m: m.group(0).lower(), values["ru"])
         problems = line_problems(unit, values["ru"], values["en"], language)
         if problems:
             rejected[unit] = problems

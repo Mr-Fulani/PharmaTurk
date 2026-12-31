@@ -316,6 +316,19 @@ def test_english_card_keeps_substance_names_and_rewords_label_phrases(cards):
 
 
 @pytest.mark.django_db
+def test_components_start_with_a_lowercase_letter_in_the_list(cards):
+    """Пилот 29.12.2026: модель писала компоненты с заглавной — «Состав: Оболочка капсулы (…), Витамин D3»."""
+    capitalised = {**TRANSLATIONS, "Vitamin D3": "Витамин D3", "Creapure® (Creatine Monohydrate)": "Creapure® (моногидрат креатина)",
+                   "Capsule Shell (Beef Gelatine, Glycerine)": "Оболочка капсулы (говяжий желатин, глицерин)",
+                   STORE: "Хранить в прохладном сухом месте, вдали от прямых солнечных лучей."}
+
+    blocks, _usage = sm.translate_blocks(_sections(cards["11041122"]), _translator(capitalised))
+
+    assert blocks.ru["composition"] == ["оболочка капсулы (говяжий желатин, глицерин)", "витамин D3"]
+    assert blocks.ru["storage"][0].startswith("Хранить")  # фразы этикетки — как есть
+
+
+@pytest.mark.django_db
 def test_second_card_takes_repeated_lines_from_memory(cards):
     sm.translate_blocks(_sections(cards["11338776"]), _translator())
     llm = _translator()
@@ -350,6 +363,19 @@ def test_second_card_takes_repeated_lines_from_memory(cards):
 )
 def test_english_line_checks_catch_bad_translations(source, ru, problem):
     assert problem in sm.line_problems(source, ru, source, language="en")
+
+
+def test_mistakes_of_the_real_model_pilot_are_caught():
+    """Пилот 29.12.2026 (Claude Haiku, 10 карточек): две ошибки, которые проверки пропустили."""
+    assert "ru_untranslated" in sm.line_problems(
+        "Colour (Beetroot Red)", "краситель (бетрувый красный)", "Colour (Beetroot Red)", language="en"
+    )
+    # В английской карточке «может содержать» стало «содержит».
+    assert "possibility_lost" in sm.line_problems(
+        "May contain Milk", "Может содержать молоко.", "Contains traces of milk.", language="en"
+    )
+    assert sm.line_problems("May contain Milk", "Может содержать молоко.", "May contain milk as well.", language="en") == []
+    assert "possibility_lost" in sm.LINE_PROBLEMS  # отказ по ней — повтор перевода
 
 
 @pytest.mark.parametrize("source", sorted(TRANSLATIONS))
@@ -404,6 +430,9 @@ def test_card_description_gets_the_four_blocks(supplements_session, cards):
 
     assert log.status == AIProcessingStatus.COMPLETED, (get_moderation_reasons(log), log.generated_description)
     description = log.generated_description
+    # Решение владельца 30.12.2026: у английского источника вводного абзаца модели нет — строка кодом и блоки.
+    assert description.startswith("<p>Myvitamins — пищевая добавка, 90 капсул.</p><p>Состав:")
+    assert "коллаген в капсулах" not in description
     assert "Состав: гидролизованный пептид говяжьего коллагена, оболочка капсулы (глазирователь" in description
     assert "Способ применения: Принимать по 1 капсуле в день." in description
     assert "Предупреждения: Не превышайте рекомендуемую суточную дозу." in description
@@ -412,6 +441,7 @@ def test_card_description_gets_the_four_blocks(supplements_session, cards):
     english = log.extracted_attributes["seo_translations"]["en"]["generated_description"]
     assert "Ingredients: Hydrolysed Bovine Collagen Peptide, Capsule Shell" in english
     assert "How to use: Consume one capsule daily." in english
+    assert english.startswith("<p>Myvitamins — food supplement, 90 capsules.</p>") and "is collagen" not in english
     memory = log.raw_llm_response["rule_content"]["supplement"]["memory"]
     assert memory["blocks"] == ["composition", "storage", "usage", "warnings"] and memory["rejected"] == {}
 
@@ -426,3 +456,84 @@ def test_card_prompt_of_a_turkish_supplement_is_unchanged():
     assert sc.card_system_prompt({"product_info": TURKISH_PRODUCT_INFO}) == sc.SYSTEM_PROMPT
     assert "товары из Турции" in sc.SYSTEM_PROMPT
     assert sc.card_system_prompt({}) == sc.SYSTEM_PROMPT
+
+
+# --- названия: ошибки пилота 29.12.2026 (текст «что это» от модели) ---------------------
+
+
+@pytest.mark.parametrize(
+    "source_name,product,expected",
+    [
+        # Дозы нет в названии магазина: 500 — это % от нормы из таблицы, 400 мг — только у одной фасовки.
+        ("Myvitamins Vitamin D3 Softgels Vegan 60Softgels", ("Витамин D3 500 МЕ, веганский", "Vitamin D3 500 IU, Vegan"),
+         ("Myvitamins Витамин D3, веганский, 60 мягких капсул", "Myvitamins Vitamin D3, Vegan, 60 soft capsules")),
+        ("Myvitamins Vitamin D3 Softgels Non-Vegan 360Softgels", ("Витамин D3, 63 мкг", "Vitamin D3, 63 mcg"),
+         ("Myvitamins Витамин D3, 360 мягких капсул", "Myvitamins Vitamin D3, 360 soft capsules")),
+        ("Myvitamins Collagen Capsules 90Capsules", ("Коллаген в капсулах, 400 мг", "Collagen Capsules, 400 mg"),
+         ("Myvitamins Коллаген, 90 капсул", "Myvitamins Collagen, 90 capsules")),
+        # Форма повторена отдельным куском.
+        ("Myvitamins Hydrate | Electrolyte Powder Apple & Kiwi 90G",
+         ("Hydrate Электролитный порошок с яблоком и киви, порошок", "Hydrate Electrolyte Powder Apple and Kiwi, Powder"),
+         ("Myvitamins Hydrate Электролитный порошок с яблоком и киви, 90 г",
+          "Myvitamins Hydrate Electrolyte Powder Apple and Kiwi, 90 g")),
+        ("Myvitamins Hydrate | Electrolyte Powder Apple & Kiwi 90G",
+         ("Hydrate Электролитный порошок с яблоком и киви, стик", "Hydrate Electrolyte Powder Apple and Kiwi, Stick"),
+         ("Myvitamins Hydrate Электролитный порошок с яблоком и киви, 90 г",
+          "Myvitamins Hydrate Electrolyte Powder Apple and Kiwi, 90 g")),
+        # Форма штучной фасовки названа в середине — в фасовке остаётся число.
+        ("Myvitamins Multivitamin Gummies Strawberry 60gummies",
+         ("Мультивитаминные жевательные конфеты с клубникой", "Multivitamin Gummies Strawberry"),
+         ("Myvitamins Мультивитаминные жевательные конфеты с клубникой, 60 шт.",
+          "Myvitamins Multivitamin Gummies Strawberry, 60 pcs")),
+    ],
+)
+def test_title_mistakes_of_the_real_model_pilot_are_fixed_by_code(source_name, product, expected):
+    pack = sc.parse_pack(source_name)
+    texts = sc.english_source_product(dict(zip(("ru", "en"), product)), pack, source_name)
+
+    titles = tuple(sc.assemble_title("Myvitamins", texts[locale], sc.title_pack(texts[locale], pack, locale), locale)
+                   for locale in ("ru", "en"))
+
+    assert titles == expected
+
+
+def test_numbers_of_the_source_name_stay_in_the_title():
+    name = "Myvitamins Vitamin C 1000mg Tablets 60Tablets"
+    pack = sc.parse_pack(name)
+    texts = sc.english_source_product({"ru": "Витамин C 1000 мг", "en": "Vitamin C 1000 mg"}, pack, name)
+    assert texts == {"ru": "Витамин C 1000 мг", "en": "Vitamin C 1000 mg"}
+    assert sc.title_pack(texts["ru"], pack, "ru") == "60 таблеток"
+
+
+def test_reworded_negation_is_not_rejected():
+    """Пилот 30.12.2026: «Not suitable for vegetarians.» отклонён как negation_lost — блок предупреждений пропал у одной
+    карточки. Ответ модели не сохранился; вероятный пересказ своими словами — «Unsuitable …»."""
+    assert sm.line_problems(
+        "Not suitable for vegetarians.", "Не подходит для вегетарианцев.", "Unsuitable for vegetarians.", language="en"
+    ) == []
+
+
+@pytest.mark.parametrize(
+    "source_name,product,expected",
+    [
+        # Вещества не из названия магазина (модель брала их из описания).
+        ("Myprotein Berberine Capsules 30CAPSULES", ("Берберин с хромом", "Berberine with Chromium"),
+         {"ru": "Берберин", "en": "Berberine"}),
+        ("Myvitamins Hydrate | Electrolyte Powder Summer Berries 90G",
+         ("Hydrate Электролитный порошок со вкусом летних ягод с биотином, цинком и гиалуроновой кислотой",
+          "Hydrate Electrolyte Powder Summer Berries with Biotin, Zinc and Hyaluronic Acid"),
+         {"ru": "Hydrate Электролитный порошок со вкусом летних ягод",
+          "en": "Hydrate Electrolyte Powder Summer Berries"}),
+        # «with» про слова названия магазина остаётся.
+        ("Myvitamins Hydrate | Electrolyte Powder Apple & Kiwi 90G",
+         ("Hydrate Электролитный напиток со вкусом яблока и киви", "Hydrate Electrolyte Drink with Apple & Kiwi Flavour"),
+         {"ru": "Hydrate Электролитный напиток со вкусом яблока и киви",
+          "en": "Hydrate Electrolyte Drink with Apple & Kiwi Flavour"}),
+        # Обрывок после снятой формы: «веганские мягкие капсулы» → «веганский».
+        ("Myvitamins Vitamin D3 Softgels Vegan 60Softgels", ("Витамин D3, веганские мягкие капсулы", "Vitamin D3 Vegan Softgels"),
+         {"ru": "Витамин D3, веганский", "en": "Vitamin D3 Vegan"}),
+    ],
+)
+def test_title_leftovers_of_the_third_pilot_run(source_name, product, expected):
+    texts = dict(zip(("ru", "en"), product))
+    assert sc.english_source_product(texts, sc.parse_pack(source_name), source_name) == expected
