@@ -308,7 +308,7 @@ function BrandPageContent({
     .map((category) => category.translations?.find((tr) => tr.locale === router.locale)?.name || category.name)
     .filter(Boolean)
     .join(', ')
-  const brandMetaSuffix = t('brand_meta_description_suffix', '{{brand}} из Турции с доставкой{{categories}}. Актуальные цены, оригинальные товары, заказ через менеджера Mudaroba.', {
+  const brandMetaSuffix = t('brand_meta_description_suffix', '{{brand}} из Турции с доставкой{{categories}}. Актуальные цены, заказ через менеджера Mudaroba.', {
     brand: localizedBrandName,
     categories: brandCategoryNames ? `: ${brandCategoryNames.toLowerCase()}` : '',
   })
