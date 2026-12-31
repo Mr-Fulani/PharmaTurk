@@ -53,7 +53,7 @@ export default function PrivacyPage({ pageData }: { pageData: any }) {
                         />
                     ) : (
                         <p className="mb-12 text-lg text-main/80 text-center max-w-2xl mx-auto">
-                            {t('privacy_subtitle', 'Узнайте больше о том, как мы бережем и обрабатываем ваши данные. Ваш покой — наш приоритет.')}
+                            {t('privacy_subtitle', 'Какие данные сайт получает, зачем они нужны и как их удалить')}
                         </p>
                     )}
 
@@ -69,10 +69,10 @@ export default function PrivacyPage({ pageData }: { pageData: any }) {
                                 <Lock className="h-6 w-6" />
                             </div>
                             <h3 className="text-lg font-bold text-main mb-2">
-                                {t('privacy_secure', 'Полная защита')}
+                                {t('privacy_secure', 'Защищённое соединение')}
                             </h3>
                             <p className="text-sm text-main/70">
-                                {t('privacy_secure_desc', 'Все данные, передаваемые между вашим браузером и нашим сервером, шифруются по протоколу SSL. Мы не передаем вашу информацию третьим лицам без вашего согласия.')}
+                                {t('privacy_secure_desc', 'Все данные, передаваемые между вашим браузером и нашим сервером, шифруются по протоколу SSL. Мы не продаём персональные данные; службе доставки передаём только имя, телефон и адрес получателя.')}
                             </p>
                         </div>
 
@@ -98,7 +98,7 @@ export default function PrivacyPage({ pageData }: { pageData: any }) {
                                 {t('privacy_info', 'Ваши права')}
                             </h3>
                             <p className="text-sm text-main/70">
-                                {t('privacy_info_desc', 'Вы можете в любой момент запросить удаление ваших данных, а также отказаться от рассылок в настройках личного кабинета.')}
+                                {t('privacy_info_desc', 'Вы можете в любой момент запросить удаление ваших данных, а также отказаться от напоминаний в настройках личного кабинета. Пишите на support@mudaroba.com.')}
                             </p>
                         </div>
                     </div>

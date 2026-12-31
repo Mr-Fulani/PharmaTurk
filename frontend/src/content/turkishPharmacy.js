@@ -26,7 +26,7 @@ export const TURKISH_PHARMACY = {
     lead:
       'Турецкая аптека — eczane. Цены на лекарства в Турции регулирует государство, а часть препаратов отпускают только по рецепту. Рассказываем, как устроены аптеки в Турции, откуда берутся цены и как заказать лекарство из турецкой аптеки, если вы не в Турции.',
     notice:
-      'Mudaroba — не аптека и лекарства не продаёт. На сайте собраны справочные цены турецких аптек, а заказ идёт через заявку менеджеру: он проверяет наличие, цену и возможность доставки.',
+      'Mudaroba — не аптека: сведения о лекарствах на сайте справочные. На сайте собраны справочные цены турецких аптек, а заказ идёт через заявку менеджеру: он проверяет наличие, цену и возможность доставки.',
     searchLabel: 'Найти лекарство на сайте',
     searchPlaceholder: 'Например, MAJEZIK, мажезик или ибупрофен',
     searchButton: 'Найти',
@@ -123,7 +123,7 @@ export const TURKISH_PHARMACY = {
       },
       {
         q: 'Mudaroba — это турецкая аптека?',
-        a: 'Нет. Mudaroba не аптека и лекарства не продаёт. На сайте — каталог турецких лекарств со справочными ценами TİTCK и инструкциями на русском, а заказ идёт через заявку менеджеру: он проверяет наличие и цену и организует доставку.',
+        a: 'Нет, Mudaroba не аптека. На сайте — каталог турецких лекарств со справочными ценами TİTCK и инструкциями на русском, а заказ идёт через заявку менеджеру: он проверяет наличие и цену и организует доставку.',
       },
       {
         q: 'Можно ли заказать лекарство из турецкой аптеки с доставкой в Россию?',
@@ -162,7 +162,7 @@ export const TURKISH_PHARMACY = {
     lead:
       'A Turkish pharmacy is called an eczane. Medicine prices in Turkey are regulated by the state, and some medicines are dispensed only on prescription. Here is how pharmacies in Turkey work, where the prices come from and how to order a medicine from a Turkish pharmacy if you are not in Turkey.',
     notice:
-      'Mudaroba is not a pharmacy and does not sell medicines. The site lists reference prices of Turkish pharmacies, and orders go through a request to a manager who checks availability, the price and whether delivery is possible.',
+      'Mudaroba is not a pharmacy: medicine pages on the site are for reference only. The site lists reference prices of Turkish pharmacies, and orders go through a request to a manager who checks availability, the price and whether delivery is possible.',
     searchLabel: 'Find a medicine on the site',
     searchPlaceholder: 'For example, MAJEZIK or ibuprofen',
     searchButton: 'Search',
@@ -259,7 +259,7 @@ export const TURKISH_PHARMACY = {
       },
       {
         q: 'Is Mudaroba a Turkish pharmacy?',
-        a: 'No. Mudaroba is not a pharmacy and does not sell medicines. The site is a catalog of Turkish medicines with reference TİTCK prices and leaflets in English, and orders go through a request to a manager who checks availability and the price and arranges delivery.',
+        a: 'No, Mudaroba is not a pharmacy. The site is a catalog of Turkish medicines with reference TİTCK prices and leaflets in English, and orders go through a request to a manager who checks availability and the price and arranges delivery.',
       },
       {
         q: 'Can I order a medicine from a Turkish pharmacy with delivery abroad?',

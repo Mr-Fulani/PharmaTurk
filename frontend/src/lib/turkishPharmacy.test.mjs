@@ -60,8 +60,8 @@ test('тексты не выдают сайт за аптеку и не обещ
     for (const phrase of BANNED) assert.ok(!text.includes(phrase), `${locale}: «${phrase}»`)
     assert.doesNotMatch(text, /\bbuy/, `${locale}: buy`)
   }
-  assert.match(TURKISH_PHARMACY.ru.notice, /не аптека и лекарства не продаёт/)
-  assert.match(TURKISH_PHARMACY.en.notice, /not a pharmacy and does not sell medicines/)
+  assert.match(TURKISH_PHARMACY.ru.notice, /не аптека: сведения о лекарствах на сайте справочные/)
+  assert.match(TURKISH_PHARMACY.en.notice, /not a pharmacy: medicine pages on the site are for reference only/)
 })
 
 test('сроки и оплата — только подтверждённые владельцем', () => {
