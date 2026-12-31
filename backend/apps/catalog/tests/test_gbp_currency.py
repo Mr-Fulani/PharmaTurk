@@ -301,6 +301,37 @@ def test_migration_copies_try_pair_margins_to_gbp():
     assert MarginSettings.objects.get(currency_pair="GBP-KZT").is_active is False
 
 
+@pytest.mark.django_db
+def test_migration_gives_buyer_pound_the_rouble_margins():
+    """Решение владельца 31.12.2026: в фунтах наценка пары — как в рублях."""
+    migration = importlib.import_module("apps.catalog.migrations.0255_gbp_buyer_pair_margins")
+    MarginSettings.objects.create(currency_pair="TRY-RUB", margin_percentage=Decimal("12"))
+    MarginSettings.objects.create(currency_pair="GBP-RUB", margin_percentage=Decimal("10"))
+    MarginSettings.objects.create(currency_pair="USD-RUB", margin_percentage=Decimal("3"))
+
+    migration.copy_rouble_margins_to_pound(django_apps, None)
+    migration.copy_rouble_margins_to_pound(django_apps, None)  # повторный запуск ничего не меняет
+
+    margins = dict(
+        MarginSettings.objects.filter(currency_pair__endswith="-GBP").values_list(
+            "currency_pair", "margin_percentage"
+        )
+    )
+    assert margins == {"TRY-GBP": Decimal("12.00"), "GBP-GBP": Decimal("10.00")}
+
+
+@pytest.mark.django_db
+def test_migration_keeps_existing_pound_pair_and_skips_missing_source():
+    migration = importlib.import_module("apps.catalog.migrations.0255_gbp_buyer_pair_margins")
+    MarginSettings.objects.create(currency_pair="TRY-RUB", margin_percentage=Decimal("12"))
+    MarginSettings.objects.create(currency_pair="TRY-GBP", margin_percentage=Decimal("5"))
+
+    migration.copy_rouble_margins_to_pound(django_apps, None)
+
+    assert MarginSettings.objects.get(currency_pair="TRY-GBP").margin_percentage == Decimal("5.00")
+    assert not MarginSettings.objects.filter(currency_pair="GBP-GBP").exists()  # пары GBP-RUB нет
+
+
 # --- фунт как валюта покупателя --------------------------------------------
 
 
