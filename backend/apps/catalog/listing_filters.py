@@ -27,6 +27,27 @@ def _effective_selling_price_expr():
     )
 
 
+def _live_price_expr(effective, target):
+    """Цена в валюте покупателя, для которой нет сохранённой колонки (фунт):
+    цена источника × курс × наценка пары — по валюте источника товара."""
+    from .models import CURRENCY_CHOICES
+    from .utils.currency_converter import currency_converter
+    from .utils.currency_service import CurrencyRateService
+
+    rates = CurrencyRateService()
+    whens = []
+    for source, _label in CURRENCY_CHOICES:
+        rate = rates.get_rate(source, target)
+        if rate is None:
+            continue  # нет курса — товар в этой валюте в фильтр не попадает
+        margin = Decimal(str(currency_converter.get_margin_rate(source, target)))
+        factor = Decimal(str(rate)) * (Decimal('1') + margin / Decimal('100'))
+        whens.append(
+            When(currency=source, then=ExpressionWrapper(effective * models.Value(factor), output_field=MONEY))
+        )
+    return Case(*whens, default=None, output_field=MONEY)
+
+
 def _resolve_price_filter_expression(queryset, request):
     """Выражение для фильтра по цене: итоговая цена в выбранной валюте (с маржой), fallback — эффективная базовая (со скидкой)."""
     preferred = _get_preferred_currency(request)
@@ -42,6 +63,8 @@ def _resolve_price_filter_expression(queryset, request):
             return Coalesce(F('price_info__eur_price_with_margin'), effective)
         if preferred == 'TRY':
             return Coalesce(F('price_info__try_price_with_margin'), effective)
+        if preferred == 'GBP':
+            return _live_price_expr(effective, preferred)
     return F('price')
 
 
