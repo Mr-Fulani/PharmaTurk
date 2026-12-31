@@ -1735,6 +1735,8 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
     answer = llm_result.get("content") if isinstance(llm_result.get("content"), dict) else {}
 
     brand, brand_ok = _brand(answer.get("brand"), source_name)
+    # Линейка словаря — не часть бренда: иначе её название не соберётся кодом.
+    brand = supplement_glossary.brand_before_line(brand, source_name)
     known_brand_ru = _brand_memory(brand)
     brand_ru = known_brand_ru
     if not brand_ru and brand_ok:

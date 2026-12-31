@@ -562,6 +562,22 @@ def line_product(text: Any) -> tuple[str, str] | None:
     return None
 
 
+def brand_before_line(brand: str, source_name: str) -> str:
+    """Бренд без слов известной линейки: «Myvitamins Hair, Skin and Nails» → «Myvitamins».
+
+    Модель иногда относит название линейки к бренду — тогда ``line_product`` получал остаток без линейки и
+    название давала модель (переобработка на проде 31.12.2026). Первое слово бренда остаётся всегда.
+    """
+    words = [re.sub(r"[^a-z0-9]", "", fold_tr(word)) for word in str(source_name or "").split()]
+    brand_words = str(brand or "").split()
+    for key in PRODUCT_LINES:
+        parts = key.split()
+        for start in range(1, len(words) - len(parts) + 1):
+            if words[start:start + len(parts)] == parts and start < len(brand_words):
+                return " ".join(brand_words[:start]).rstrip(",;:")
+    return brand
+
+
 def line_name(product: Any, locale: str) -> str:
     """Название линейки в начале «что это» (в нём есть запятые — по ним его не делят) или ''."""
     text = str(product or "")
