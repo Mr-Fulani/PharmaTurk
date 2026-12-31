@@ -47,9 +47,9 @@ test('подвал: подпись об оплате видна всегда и 
 
 test('страница лекарства: og:type не «product», цена и кнопка заявки под data-nosnippet', async () => {
   const page = await read('src/pages/product/[[...slug]].tsx')
-  assert.ok(page.includes("og:type\" content={isService || isMedicine ? 'website' : 'product'}"))
+  assert.ok(page.includes("og:type\" content={isService || isMedicine || marketplaceExcluded ? 'website' : 'product'}"))
   assert.ok(!page.includes('product:price'), 'мета цены для лекарств не отдаются')
-  assert.ok(page.includes("const medicineNoSnippet = isMedicine ? { 'data-nosnippet': '' } : {}"))
+  assert.ok(page.includes("const medicineNoSnippet = isMedicine || marketplaceExcluded ? { 'data-nosnippet': '' } : {}"))
   // Цена (обычная и «цена по запросу» больничного), подпись «Больничный препарат» у цены,
   // блок кнопок и нижняя панель телефона; сама страница индексируется.
   assert.equal(page.split('{...medicineNoSnippet}').length - 1, 5)

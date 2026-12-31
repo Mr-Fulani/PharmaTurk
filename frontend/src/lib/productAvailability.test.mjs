@@ -71,6 +71,13 @@ test('supplement publishes Offer only when it can be added to cart', () => {
   assert.equal(canPublishSchemaOffer({ price: '10', isMedicine: false, isSupplement: true, canAddToCart: true }), true)
 })
 
+test('brand excluded from marketplaces never publishes Offer', () => {
+  const supplement = { price: '10', isMedicine: false, isSupplement: true, canAddToCart: true }
+  assert.equal(canPublishSchemaOffer({ ...supplement, marketplaceExcluded: true }), false)
+  assert.equal(canPublishSchemaOffer({ ...supplement, marketplaceExcluded: false }), true)
+  assert.equal(canPublishSchemaOffer(supplement), true)
+})
+
 test('regular product publishes Offer only with a price', () => {
   assert.equal(canPublishSchemaOffer({ price: '10', isMedicine: false, isSupplement: false }), true)
   assert.equal(canPublishSchemaOffer({ price: null, isMedicine: false, isSupplement: false }), false)
