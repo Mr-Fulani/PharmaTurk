@@ -4,11 +4,14 @@
 (вкус или признак) отдельными полями — код берёт их оттуда, модель переводит только название товара. Случаи
 пилота: товар в бренде («Myvitamins Marine Collagen Морской коллаген…»), пропавшие «Vegan» / «Non-Vegan», два
 названия у двух вкусов одного товара, добавленное моделью «моногидрат», потерянное предупреждение о витамине B6,
-ложный ``title_category_mismatch`` на «для сна» и «креатин». Модель подменена.
+ложный ``title_category_mismatch`` на «для сна» и «креатин».
+
+Прогон всего каталога без записи (02.01.2027, 137 карточек): название и вкус переводятся отдельными короткими
+запросами со сверкой (``supplement_names``), частые вкусы и признаки — словарём. Модель подменена.
 """
 
+import json
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 
@@ -16,6 +19,7 @@ from apps.ai.models import AIProcessingLog
 from apps.ai.services import supplement_content as sc
 from apps.ai.services import supplement_glossary as sg
 from apps.ai.services import supplement_memory as sm
+from apps.ai.services import supplement_names as sn
 from apps.ai.services import supplement_seo_refresh
 from apps.ai.services.semantic_validator import SemanticValidator
 from apps.catalog.models import Category, Product
@@ -49,29 +53,61 @@ THREE_IN_ONE = _input(
 )
 
 
-def _answer(product_ru, product_en, variant_ru="", brand="Myvitamins"):
-    answer = {
-        "brand": brand, "brand_ru": "",
-        "product": {"ru": product_ru, "en": product_en},
-        "ingredients": [], "serving": {"ru": "", "en": ""},
-        "description": {"ru": ["Пищевая добавка."], "en": ["Food supplement."]},
-    }
-    if variant_ru:
-        answer["variant"] = {"ru": variant_ru, "en": "x"}
-    return answer
+CARD_ANSWER = {
+    "brand": "Что угодно", "brand_ru": "",
+    # «Что это» общего запроса у карточки с частями от магазина не используется.
+    "product": {"ru": "Не то название с экстрактом 10:1", "en": "Wrong Name with 10:1 Extract"},
+    "ingredients": [], "serving": {"ru": "", "en": ""},
+    "description": {"ru": ["Пищевая добавка."], "en": ["Food supplement."]},
+}
+OK = {"added": [], "lost": [], "translit": []}
 
 
-def _run(input_data, answer, settings, *more_answers):
+class FakeLLM:
+    """Модель по запросам: названия — ``names`` (значение-список — ответы по очереди), сверка — ``checks``
+    (по переводу), вкусы — ``flavours``; общий запрос карточки — ``CARD_ANSWER``."""
+
+    def __init__(self, names=None, flavours=None, checks=None):
+        self.names, self.flavours, self.checks = dict(names or {}), dict(flavours or {}), dict(checks or {})
+        self.calls = []
+
+    def generate_content(self, system_prompt, user_prompt, **_kwargs):
+        if system_prompt.startswith(sn.NAME_PROMPT):
+            kind, key = "name", json.loads(user_prompt)["name"]
+            answer = self.names.get(key, "")
+            if isinstance(answer, list):
+                answer = answer.pop(0) if answer else ""
+            content = {"ru": answer}
+        elif system_prompt == sn.CHECK_PROMPT:
+            kind, key = "check", json.loads(user_prompt)["ru"]
+            content = self.checks.get(key, OK)
+        elif system_prompt == sn.FLAVOUR_PROMPT:
+            kind, key = "flavour", json.loads(user_prompt)["flavour"]
+            content = {"ru": self.flavours.get(key, "")}
+        else:
+            kind, key, content = "card", "", CARD_ANSWER
+        self.calls.append((kind, key, user_prompt))
+        return {"content": content, "tokens": {"prompt": 1, "completion": 1, "total": 2, "cached": 0}, "cost_usd": 0.001}
+
+    def kinds(self):
+        return [kind for kind, _key, _prompt in self.calls]
+
+
+def _run(input_data, settings, **answers):
     settings.ANTHROPIC_API_KEY = ""  # судья описаний не вызывается
-    reply = lambda content: {  # noqa: E731
-        "content": content, "tokens": {"prompt": 1, "completion": 1, "total": 2, "cached": 0}, "cost_usd": 0.001,
-    }
-    llm = SimpleNamespace(
-        generate_content=Mock(side_effect=[reply(answer), *map(reply, more_answers)] + [reply(answer)] * 3)
+    llm = FakeLLM(**answers)
+    return sc.run_supplement_content(None, input_data, llm), llm
+
+
+def _log(result, input_data):
+    """Лог обработки с этим результатом — то, что читает ``log_problems``."""
+    content = result["content"]
+    return SimpleNamespace(
+        raw_llm_response={"rule_content": result["rule_content"]}, input_data=input_data,
+        generated_title=content["ru"].get("generated_title", ""),
+        generated_description=content["ru"].get("generated_description", ""),
+        extracted_attributes={"seo_translations": {"en": content["en"]}},
     )
-    result = sc.run_supplement_content(None, input_data, llm)
-    result["calls"] = llm.generate_content.call_count
-    return result, llm.generate_content.call_args_list[0].kwargs
 
 
 # --- части названия от магазина ----------------------------------------------------
@@ -82,7 +118,6 @@ def test_shop_card_takes_the_parts_from_the_parser_fields():
     assert (card.brand, card.trade, card.product, card.variant) == (
         "Myvitamins", "Hydrate", "Electrolyte Powder", "Apple & Kiwi"
     )
-    # Модель видит только то, что ей переводить: без торгового названия и вкуса.
     assert card.model_name == "Myvitamins Electrolyte Powder 90G"
     marine = sc.shop_card(MARINE_PINK, MARINE_PINK["name"])
     assert (marine.brand, marine.trade, marine.product, marine.variant) == (
@@ -107,15 +142,16 @@ def test_without_shop_fields_the_name_is_read_as_before(input_data):
 @pytest.mark.django_db
 def test_product_words_do_not_get_into_the_brand(settings):
     """32657: модель назвала брендом «Myvitamins Marine Collagen» — вышло «Myvitamins Marine Collagen Морской…»."""
-    result, _ = _run(
-        MARINE_PINK, _answer("Морской коллаген", "Marine Collagen", "розовый грейпфрут", brand="Myvitamins Marine Collagen"),
-        settings,
-    )
+    result, llm = _run(MARINE_PINK, settings, names={"Marine Collagen": "Морской коллаген"})
 
     assert result["content"]["ru"]["generated_title"] == "Myvitamins Морской коллаген, розовый грейпфрут, 360 г"
     assert result["content"]["en"]["generated_title"] == "Myvitamins Marine Collagen, Pink Grapefruit, 360 g"
     supplement = result["rule_content"]["supplement"]
     assert supplement["brand"] == "Myvitamins" and supplement["brand_from_model"] is True
+    # Общий запрос, перевод названия и его сверка; вкус — из словаря, без запроса.
+    assert llm.kinds() == ["card", "name", "check"]
+    # Расход всех запросов сложен.
+    assert result["cost_usd"] == 0.003
 
 
 # --- б) название, вкус и признаки — кодом -------------------------------------------
@@ -129,77 +165,263 @@ def test_product_words_do_not_get_into_the_brand(settings):
 ])
 def test_shop_sign_is_kept_in_the_title(name, flavour, title_ru, title_en, settings):
     """32667–32669: модель писала «Мультивитамины A-Z, 90 таблеток» — признак магазина пропадал."""
-    result, call = _run(
-        _input(name, "Myvitamins", "A-Z Multivitamin Tablets", flavour),
-        _answer("Мультивитамины A-Z", "A-Z Multivitamin"), settings,
-    )
+    data = _input(name, "Myvitamins", "A-Z Multivitamin Tablets", flavour)
+
+    result, llm = _run(data, settings, names={"A-Z Multivitamin Tablets": "Мультивитамины A-Z"})
 
     assert result["content"]["ru"]["generated_title"] == title_ru
     assert result["content"]["en"]["generated_title"] == title_en
-    # Признак переводит словарь: модель о нём не спрашивают.
-    assert '"variant"' not in call["user_prompt"] and "variant" not in call["system_prompt"]
-    assert sc.log_problems(_log(result, _input(name, "Myvitamins", "A-Z Multivitamin Tablets", flavour))) == {}
+    assert "flavour" not in llm.kinds()
+    assert sc.log_problems(_log(result, data)) == {}
 
 
-@pytest.mark.parametrize("variant, ru", [
-    ("Vegan", "для веганов"), ("Non-Vegan", "не для веганов"), ("Sugar Free", "без сахара"),
-    ("Unflavoured", "без вкуса"), ("Pink Grapefruit", ""), ("", ""),
+@pytest.mark.parametrize("variant, signs, flavour", [
+    ("Vegan", ["для веганов"], ""),
+    ("Non-Vegan", ["не для веганов"], ""),
+    ("Unflavoured", ["без вкуса"], ""),
+    ("Sugar Free Strawberry", ["без сахара"], "Strawberry"),
+    ("Sugar Free Apple", ["без сахара"], "Apple"),
+    ("Red Apple (Sugar Free)", ["без сахара"], "Red Apple"),
+    ("Red Apple (Extra Strength)", ["повышенная дозировка"], "Red Apple"),
+    ("Orange (High Strength)", ["высокая дозировка"], "Orange"),
+    ("Strawberry (Vegan)", ["для веганов"], "Strawberry"),
+    ("Pink Grapefruit", [], "Pink Grapefruit"),
+    ("", [], ""),
 ])
-def test_variant_signs_are_translated_by_the_dictionary(variant, ru):
-    assert sg.variant_sign(variant) == ru
+def test_variant_is_split_into_signs_and_flavour(variant, signs, flavour):
+    assert sg.variant_parts(variant) == (signs, flavour)
+
+
+@pytest.mark.parametrize("flavour, ru", [
+    ("Orange", "апельсин"),  # модель писала «оранжевый»
+    ("Cherry Raspberry", "вишня и малина"),
+    ("Apple & Kiwi", "яблоко и киви"),
+    ("Mixed Berry Lime", "ягодный микс и лайм"),
+    ("Red Apple", "красное яблоко"),
+    ("Watermelon", "арбуз"),
+    ("Vimto", ""),  # незнакомое слово — запрос к модели
+    ("Dragon Fruit", ""),
+])
+def test_common_flavours_come_from_the_dictionary(flavour, ru):
+    assert sg.flavour_ru(flavour) == ru
+
+
+@pytest.mark.django_db
+def test_sign_and_flavour_of_one_variant(settings):
+    """«Sugar Free Apple» модель переводила «сахарный без сахара, яблоко»."""
+    data = _input(
+        "Myvitamins Apple Cider Vinegar Gummies Sugar Free Apple 60gummies", "Myvitamins",
+        "Apple Cider Vinegar Gummies", "Sugar Free Apple",
+    )
+
+    result, llm = _run(data, settings, names={"Apple Cider Vinegar Gummies": "Жевательные конфеты с яблочным уксусом"})
+
+    assert result["content"]["ru"]["generated_title"] == (
+        "Myvitamins Жевательные конфеты с яблочным уксусом, яблоко, без сахара, 60 шт."
+    )
+    assert result["content"]["en"]["generated_title"] == (
+        "Myvitamins Apple Cider Vinegar Gummies, Sugar Free Apple, 60 pcs"
+    )
+    assert "flavour" not in llm.kinds()
+
+
+@pytest.mark.django_db
+def test_unknown_flavour_is_asked_once_and_remembered(settings):
+    data = _input("Myvitamins Multivitamin Gummies Vimto 60gummies", "Myvitamins", "Multivitamin Gummies", "Vimto")
+    answers = {"names": {"Multivitamin Gummies": "Мультивитамины"}, "flavours": {"Vimto": "Vimto"}}
+
+    first, llm = _run(data, settings, **answers)
+    again, llm_again = _run(data, settings, **answers)
+
+    # Торговая марка вкуса остаётся латиницей (модель писала «винто»).
+    assert first["content"]["ru"]["generated_title"] == "Myvitamins Мультивитамины, Vimto, 60 жевательных конфет"
+    assert llm.kinds() == ["card", "name", "check", "flavour"]
+    # Второй раз и название, и вкус — из памяти.
+    assert llm_again.kinds() == ["card"]
+    assert again["content"]["ru"]["generated_title"] == first["content"]["ru"]["generated_title"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("answer", ["", "винто 2", "со вкусом винто", "Cola"])
+def test_untranslated_flavour_sends_the_title_to_moderation(answer, settings):
+    data = _input("Myvitamins Multivitamin Gummies Vimto 60gummies", "Myvitamins", "Multivitamin Gummies", "Vimto")
+
+    result, _ = _run(data, settings, names={"Multivitamin Gummies": "Мультивитамины"}, flavours={"Vimto": answer})
+
+    assert result["content"]["ru"]["generated_title"] == "Myvitamins Мультивитамины, 60 жевательных конфет"
+    assert sc.log_problems(_log(result, data))["title"] == ["supplement_variant_lost"]
+    assert sc._remembered(sc.VARIANT_NAMESPACE, "Vimto") is None
 
 
 @pytest.mark.django_db
 def test_flavours_of_one_product_get_one_name(settings):
     """32659 и 32660: «Электролитный порошок, летние ягоды» и «Электролитный напиток со вкусом яблока и киви»."""
-    first, call = _run(HYDRATE_BERRIES, _answer("Электролитный порошок", "Electrolyte Powder", "Летние ягоды"), settings)
-    second, _ = _run(
-        HYDRATE_APPLE, _answer("Электролитный напиток, порошок", "Electrolyte Drink Powder", "яблоко и киви"), settings
-    )
+    first, _ = _run(HYDRATE_BERRIES, settings, names={"Electrolyte Powder": "Электролитный порошок"})
+    second, llm = _run(HYDRATE_APPLE, settings, names={"Electrolyte Powder": "Электролитный напиток"})
 
     assert first["content"]["ru"]["generated_title"] == "Myvitamins Hydrate Электролитный порошок, летние ягоды, 90 г"
     assert second["content"]["ru"]["generated_title"] == "Myvitamins Hydrate Электролитный порошок, яблоко и киви, 90 г"
     assert second["content"]["en"]["generated_title"] == "Myvitamins Hydrate Electrolyte Powder, Apple & Kiwi, 90 g"
-    # Вкус переводит модель — её спрашивают отдельным полем, название ей дано без вкуса и торгового названия.
-    assert '"variant": "Summer Berries"' in call["user_prompt"] and '"variant"' in call["system_prompt"]
-    assert '"source_name": "Myvitamins Electrolyte Powder 90G"' in call["user_prompt"]
-    # Название из памяти взято — слова модели второй карточки («напиток») причиной не считаются.
-    assert "title_problems" not in second["rule_content"]["supplement"]
+    # Название второй карточки — из памяти: модель о нём не спрашивают.
+    assert llm.kinds() == ["card"]
+    # Общий запрос видит название без торгового названия и вкуса.
+    assert '"source_name": "Myvitamins Electrolyte Powder 90G"' in llm.calls[0][2]
 
 
 @pytest.mark.django_db
-def test_known_flavour_is_not_asked_again(settings):
-    _run(HYDRATE_BERRIES, _answer("Электролитный порошок", "Electrolyte Powder", "летние ягоды"), settings)
+def test_form_word_of_the_trade_name_is_dropped(settings):
+    """«ZMA Capsules | Zinc, Magnesium & Vitamin B6» — в названии было «ZMA Capsules Цинк…»."""
+    data = _input(
+        "Myprotein ZMA Capsules | Zinc, Magnesium & Vitamin B6 90Capsules", "Myprotein",
+        "ZMA Capsules | Zinc, Magnesium & Vitamin B6",
+    )
 
-    again, call = _run(HYDRATE_BERRIES, _answer("Электролитный порошок", "Electrolyte Powder"), settings)
+    result, _ = _run(data, settings, names={"Zinc, Magnesium & Vitamin B6": "Цинк, магний и витамин B6"})
 
-    assert '"variant"' not in call["user_prompt"]
-    assert again["content"]["ru"]["generated_title"] == "Myvitamins Hydrate Электролитный порошок, летние ягоды, 90 г"
+    assert result["content"]["ru"]["generated_title"] == "Myprotein ZMA Цинк, магний и витамин B6, 90 капсул"
+    assert result["content"]["en"]["generated_title"] == "Myprotein ZMA Zinc, Magnesium & Vitamin B6, 90 capsules"
 
 
-def _log(result, input_data):
-    """Лог обработки с этим результатом — то, что читает ``log_problems``."""
-    content = result["content"]
-    return SimpleNamespace(
-        raw_llm_response={"rule_content": result["rule_content"]}, input_data=input_data,
-        generated_title=content["ru"].get("generated_title", ""),
-        generated_description=content["ru"].get("generated_description", ""),
-        extracted_attributes={"seo_translations": {"en": content["en"]}},
+@pytest.mark.django_db
+def test_number_at_the_start_of_the_name_is_not_a_brand_number(settings):
+    """32683: «Myvitamins 6 Комплекс из шести грибов» — «6» из «6 In 1» ушло в бренд."""
+    data = _input(
+        "Myvitamins 6 In 1 Mushroom Complex Capsules 60CAPSULES", "Myvitamins", "6 In 1 Mushroom Complex Capsules"
+    )
+
+    result, _ = _run(data, settings, names={"6 In 1 Mushroom Complex Capsules": "Комплекс грибов 6 в 1"})
+
+    assert result["content"]["ru"]["generated_title"] == "Myvitamins Комплекс грибов 6 в 1, 60 капсул"
+    assert result["content"]["en"]["generated_title"] == "Myvitamins 6 In 1 Mushroom Complex, 60 capsules"
+    assert result["rule_content"]["supplement"]["brand"] == "Myvitamins"
+
+
+@pytest.mark.django_db
+def test_form_named_in_the_title_is_kept_in_both_languages(settings):
+    """«Липид-связывающие, 30 таблеток», «Суставы,, 30 капсул» — форму снимал код; теперь её пишет перевод."""
+    data = _input("Myvitamins Sleep Capsules 30servings", "Myvitamins", "Sleep Capsules")
+
+    result, _ = _run(data, settings, names={"Sleep Capsules": "Капсулы для сна"})
+
+    assert result["content"]["ru"]["generated_title"] == "Myvitamins Капсулы для сна, 30 порций"
+    assert result["content"]["en"]["generated_title"] == "Myvitamins Sleep Capsules, 30 servings"
+    joint = _input("Myvitamins Joint Capsules 30Capsules", "Myvitamins", "Joint Capsules")
+    result, _ = _run(joint, settings, names={"Joint Capsules": "Капсулы для суставов"})
+    assert result["content"]["ru"]["generated_title"] == "Myvitamins Капсулы для суставов, 30 шт."
+    assert result["content"]["en"]["generated_title"] == "Myvitamins Joint Capsules, 30 pcs"
+
+
+# --- сверка перевода названия ---------------------------------------------------------
+
+@pytest.mark.parametrize("source, ru, problem", [
+    ("Creapure® Micronized Creatine", "Creapure® Micronized Creatine", "не переведено"),
+    ("Ashwagandha KSM66 Capsules", "Ашваганда", "KSM66"),
+    ("BCAA Plus 1000mg Tablets (CEE)", "BCAA Plus 1000 мг", "CEE"),
+    ("6 In 1 Mushroom Complex Capsules", "Комплекс из шести грибов", "число 6"),
+    ("Essential BCAA 4:1:1 Tablets", "Незаменимые BCAA", "4:1:1"),
+    ("Turmeric & Bioperine® Capsules", "Куркума и пиперин", "Bioperine"),
+    ("Maca Capsules", "Мака с экстрактом Maca Extract", "Extract"),
+    ("Kids Multivitamin Gummies", "Мультивитамины для детей, клубничный вкус", "вкус"),
+    ("Joint Capsules", "Суставы,, капсулы", "обрывок"),
+    ("Essential BCAA 4:1:1 Tablets", "Незаменимые BCAA 4:1:1 в", "обрывок"),
+    ("6 In 1 Mushroom Complex Capsules", "Комплекс из 6 грибов в 1 капсулах", "«6 в 1»"),
+])
+def test_name_mismatch_is_found_by_code(source, ru, problem):
+    assert any(problem in item for item in sn.name_problems(source, ru)), sn.name_problems(source, ru)
+
+
+@pytest.mark.parametrize("source, ru", [
+    ("Creapure® Micronized Creatine", "Микронизированный креатин Creapure®"),
+    ("Ashwagandha KSM66 Capsules", "Ашваганда KSM-66"),
+    ("BCAA Plus 1000mg Tablets (CEE)", "BCAA Plus 1000 мг (CEE)"),
+    ("6 In 1 Mushroom Complex Capsules", "Комплекс грибов 6 в 1"),
+    ("3-in-1 Creatine + Collagen + Electrolytes", "Креатин + коллаген + электролиты 3 в 1"),
+    ("Vitamin D3 & K2 Capsules", "Витамин D3 и K2"),
+    ("A-Z Multivitamin Tablets", "Мультивитамины A-Z"),
+    ("Retinol (Vitamin A) Softgels", "Ретинол (витамин A)"),
+    ("UTRelief Capsules", "Капсулы UTRelief"),
+    ("Recovery", "Восстановление"),
+    ("6 In 1 Mushroom Complex Capsules", "6 в 1 комплекс грибов, капсулы"),
+])
+def test_faithful_name_has_no_mismatch(source, ru):
+    assert sn.name_problems(source, ru) == []
+
+
+@pytest.mark.parametrize("check, ru, problems", [
+    # Опущенное слово формы — не пропуск; латиница — не «русскими буквами».
+    ({"added": [], "lost": ["Tablets"], "translit": ["Essential", "BCAA"]}, "BCAA 4:1:1 базовые", []),
+    ({"added": [], "lost": ["Essential", "Tablets"], "translit": []}, "Витамины группы B", ["пропущено: Essential"]),
+    ({"translit": ["Иммунити"], "grammar": ["с ашваганды"]}, "Манука Иммунити с ашваганды",
+     ["записано русскими буквами: Иммунити", "грамматическая ошибка: с ашваганды"]),
+    ({}, "Коллаген", []),
+])
+def test_check_remarks_without_false_findings(check, ru, problems):
+    assert sn.check_problems(check, ru) == problems
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("name, group, flavour, name_ru, title", [
+    # Признак и вкус, уже названные товаром, не повторяются.
+    ("Myvitamins Sugar-Free Multivitamin Gummies Sugar Free Strawberry 60gummies", "Sugar-Free Multivitamin Gummies",
+     "Sugar Free Strawberry", "Мультивитамины без сахара", "Myvitamins Мультивитамины без сахара, клубника, 60 жевательных конфет"),
+    ("Myvitamins Vimto Multivitamin Gummies Vimto 60gummies", "Vimto Multivitamin Gummies", "Vimto",
+     "Мультивитамины Vimto", "Myvitamins Мультивитамины Vimto, 60 жевательных конфет"),
+    # Форму назвало прилагательное — в фасовке остаётся число.
+    ("Myvitamins Multivitamin Gummies Strawberry 30gummies", "Multivitamin Gummies", "Strawberry",
+     "Мультивитамины жевательные", "Myvitamins Мультивитамины жевательные, клубника, 30 шт."),
+])
+def test_variant_and_form_are_not_repeated(name, group, flavour, name_ru, title, settings):
+    data = _input(name, "Myvitamins", group, flavour)
+
+    result, _ = _run(data, settings, names={group: name_ru}, flavours={"Vimto": "Vimto"})
+
+    assert result["content"]["ru"]["generated_title"] == title
+    assert sc.log_problems(_log(result, data)) == {}
+
+
+def test_tabs_is_a_pack_of_tablets():
+    pack = sc.parse_pack("Myprotein Alpha Men Tablets 120tabs")
+
+    assert (pack.ru, pack.en) == ("120 таблеток", "120 tablets")
+
+
+@pytest.mark.django_db
+def test_name_with_a_mismatch_is_asked_again_with_the_remarks(settings):
+    """32662: «Креатин моногидрат Creapure micronized» — «моногидрата» в названии магазина нет."""
+    result, llm = _run(
+        CREAPURE, settings,
+        names={"Creapure® Micronized Creatine": ["Креатин моногидрат Creapure", "Микронизированный креатин Creapure"]},
+        checks={"Креатин моногидрат Creapure®": {"added": ["моногидрат"], "lost": ["Micronized"], "translit": []}},
+    )
+
+    assert llm.kinds() == ["card", "name", "check", "name", "check"]
+    # Во втором запросе — прошлый перевод и замечания к нему.
+    assert "добавлено: моногидрат" in llm.calls[3][2] and "пропущено: Micronized" in llm.calls[3][2]
+    assert result["content"]["ru"]["generated_title"] == "Myprotein Микронизированный креатин Creapure®, 245 капсул"
+    assert result["content"]["en"]["generated_title"] == "Myprotein Creapure® Micronized Creatine, 245 capsules"
+    assert sc.log_problems(_log(result, CREAPURE)) == {}
+    assert sc._remembered(sc.PRODUCT_NAME_NAMESPACE, "Creapure® Micronized Creatine")["ru"] == (
+        "Микронизированный креатин Creapure®"
     )
 
 
 @pytest.mark.django_db
-def test_word_added_by_the_model_sends_the_title_to_moderation(settings):
-    """32662: «Креатин моногидрат Creapure micronized» — у магазина «моногидрата» в названии нет."""
-    result, _ = _run(
-        CREAPURE,
-        _answer("Креатин моногидрат Creapure micronized", "Creatine Monohydrate Creapure Micronized", brand="Myprotein"),
-        settings,
-    )
+@pytest.mark.parametrize("names, checks", [
+    # Сверка вторым запросом дважды нашла лишнее слово.
+    ({"Creapure® Micronized Creatine": "Креатин моногидрат Creapure"},
+     {"Креатин моногидрат Creapure®": {"added": ["моногидрат"], "lost": [], "translit": []}}),
+    # Транслит «Эссншл», «Манука Хани Иммунити» — его видит только сверка.
+    ({"Creapure® Micronized Creatine": "Креатин Creapure микронайзд"},
+     {"Креатин Creapure® микронайзд": {"added": [], "lost": [], "translit": ["микронайзд"]}}),
+    # Расхождение, которое видит код: пропал торговый знак.
+    ({"Creapure® Micronized Creatine": "Микронизированный креатин"}, {}),
+])
+def test_name_that_fails_twice_goes_to_moderation_and_not_to_the_memory(names, checks, settings):
+    result, llm = _run(CREAPURE, settings, names=names, checks=checks)
     log = _log(result, CREAPURE)
 
+    assert llm.kinds().count("name") == 2
     assert sc.log_problems(log)["title"] == ["supplement_title_added_words"]
-    # В память такое название не идёт: следующая фасовка спросит модель заново.
     assert sc._remembered(sc.PRODUCT_NAME_NAMESPACE, "Creapure® Micronized Creatine") is None
     # Модератор поправил название — причина снята.
     log.generated_title = "Myprotein Микронизированный креатин Creapure®, 245 капсул"
@@ -207,91 +429,57 @@ def test_word_added_by_the_model_sends_the_title_to_moderation(settings):
 
 
 @pytest.mark.django_db
-def test_faithful_name_passes_and_keeps_the_trademark_sign(settings):
-    result, _ = _run(
-        CREAPURE, _answer("Микронизированный креатин Creapure", "Micronized Creatine Creapure", brand="Myprotein"),
-        settings,
-    )
+def test_trademark_sign_the_shop_does_not_have_is_dropped(settings):
+    data = _input("Myprotein Thermopure Capsules 90Capsules", "Myprotein", "Thermopure Capsules")
 
-    assert result["content"]["ru"]["generated_title"] == "Myprotein Микронизированный креатин Creapure®, 245 капсул"
-    # По-английски — слова магазина.
-    assert result["content"]["en"]["generated_title"] == "Myprotein Creapure® Micronized Creatine, 245 capsules"
-    assert sc.log_problems(_log(result, CREAPURE)) == {}
+    result, _ = _run(data, settings, names={"Thermopure Capsules": "Thermopure™ в капсулах"})
+
+    assert result["content"]["ru"]["generated_title"] == "Myprotein Thermopure в капсулах, 90 шт."
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("bad_ru, bad_en", [
-    ("Creapure® Micronized Creatine", "Creapure® Micronized Creatine"),  # не переведено
-    ("Креатин моногидрат Creapure", "Creatine Monohydrate Creapure"),  # лишнее слово
-])
-def test_name_that_fails_the_checks_is_asked_again_once(bad_ru, bad_en, settings):
-    """Пробный прогон 02.01.2027: на то же название модель со второго раза отвечала верно."""
-    result, _ = _run(
-        CREAPURE, _answer(bad_ru, bad_en, brand="Myprotein"), settings,
-        _answer("Микронизированный креатин Creapure®", "Micronized Creatine Creapure®", brand="Myprotein"),
-    )
+def test_name_the_model_did_not_give_leaves_the_card_without_a_title(settings):
+    result, llm = _run(CREAPURE, settings, names={})
 
-    assert result["calls"] == 2 and result["cost_usd"] == 0.002
-    assert result["content"]["ru"]["generated_title"] == "Myprotein Микронизированный креатин Creapure®, 245 капсул"
-    assert sc.log_problems(_log(result, CREAPURE)) == {}
-
-
-@pytest.mark.django_db
-def test_adjective_left_without_its_form_word_is_not_a_name(settings):
-    """«A-Z мультивитаминные таблетки»: форму снимает фасовка, а «A-Z мультивитаминные» — не название."""
-    tablets = _input(
-        "Myvitamins A-Z Multivitamin Tablets Non-Vegan 90Tablets", "Myvitamins", "A-Z Multivitamin Tablets", "Non-Vegan"
-    )
-
-    result, _ = _run(tablets, _answer("A-Z мультивитаминные таблетки", "A-Z Multivitamin Tablets"), settings)
-
-    assert result["calls"] == 2
+    assert llm.kinds().count("name") == 2
     assert "generated_title" not in result["content"]["ru"]
-    assert sc._remembered(sc.PRODUCT_NAME_NAMESPACE, "A-Z Multivitamin Tablets") is None
 
 
 @pytest.mark.django_db
-def test_form_stays_in_both_titles_when_the_pack_is_counted_in_servings(settings):
-    sleep = _input("Myvitamins Sleep Capsules 30servings", "Myvitamins", "Sleep Capsules")
-
-    result, _ = _run(sleep, _answer("Сон, капсулы", "Sleep Capsules"), settings)
-
-    assert result["calls"] == 1
-    assert result["content"]["ru"]["generated_title"] == "Myvitamins Сон, капсулы, 30 порций"
-    assert result["content"]["en"]["generated_title"] == "Myvitamins Sleep Capsules, 30 servings"
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("product_ru, product_en", [
-    ("Креатин моногидрат Creapure", ""),  # без английского ответа сверить не с чем
-])
-def test_name_without_the_english_answer_is_not_trusted(product_ru, product_en, settings):
-    result, _ = _run(CREAPURE, _answer(product_ru, product_en, brand="Myprotein"), settings)
-
-    assert sc.log_problems(_log(result, CREAPURE))["title"] == ["supplement_title_added_words"]
-    assert sc._remembered(sc.PRODUCT_NAME_NAMESPACE, "Creapure® Micronized Creatine") is None
-
-
-@pytest.mark.django_db
-def test_flavour_inside_the_product_name_is_not_remembered(settings):
-    """Иначе «…порошок со вкусом летних ягод» из памяти получили бы и яблоко с киви."""
+def test_seo_short_name_is_the_whole_product_name(settings):
+    """32663: SEO-заголовок был «Myvitamins Креатин — купить» — название резалось по первой запятой."""
     result, _ = _run(
-        HYDRATE_BERRIES, _answer("Электролитный порошок со вкусом летних ягод", "Electrolyte Powder", "летние ягоды"),
-        settings,
+        THREE_IN_ONE, settings,
+        names={"3-in-1 Creatine + Collagen + Electrolytes": "Креатин, коллаген и электролиты 3-в-1"},
     )
 
-    assert sc.log_problems(_log(result, HYDRATE_BERRIES))["title"] == ["supplement_title_added_words"]
-    assert sc._remembered(sc.PRODUCT_NAME_NAMESPACE, "Electrolyte Powder") is None
+    content, supplement = result["content"], result["rule_content"]["supplement"]
+    assert content["ru"]["generated_title"] == (
+        "Myvitamins Креатин, коллаген и электролиты 3-в-1, ягодный микс и лайм, 237 г"
+    )
+    assert content["ru"]["seo_title"] == "Myvitamins Креатин, коллаген и электролиты 3-в-1 — купить"
+    assert "креатин коллаген и электролиты 3-в-1" in content["ru"]["keywords"]
+    # Пересборка SEO из лога даёт то же.
+    rebuilt = supplement_seo_refresh._new_values(supplement, content["ru"]["generated_title"], "")
+    assert rebuilt["ru"]["meta_title"] == content["ru"]["seo_title"]
 
 
 @pytest.mark.django_db
-def test_noun_ending_like_an_adjective_is_a_name(settings):
-    recovery = _input("Myvitamins Recovery Vanilla 500G", "Myvitamins", "Recovery", "Vanilla")
+@pytest.mark.parametrize("name, group, flavour, title", [
+    ("Myvitamins Hair, Skin and Nails Gummies Blueberry 60 Gummies", "Hair, Skin and Nails Gummies", "Blueberry",
+     "Myvitamins Комплекс для волос, кожи и ногтей, черника, 60 жевательных конфет"),
+    # «&» вместо «and» и признак дважды: было «Без сахара для волос, кожи и ногтей, клубника без сахара».
+    ("Myvitamins Sugar-Free Hair, Skin, & Nails Gummies Sugar Free Strawberry 60gummies",
+     "Sugar-Free Hair, Skin, & Nails Gummies", "Sugar Free Strawberry",
+     "Myvitamins Комплекс для волос, кожи и ногтей, без сахара, клубника, 60 жевательных конфет"),
+    ("Myvitamins Hair, Skin & Nails Gummies (Vegan) Strawberry 60gummies", "Hair, Skin & Nails Gummies (Vegan)",
+     "Strawberry", "Myvitamins Комплекс для волос, кожи и ногтей, веганский, клубника, 60 жевательных конфет"),
+])
+def test_known_line_of_a_shop_card_is_named_by_the_dictionary(name, group, flavour, title, settings):
+    result, llm = _run(_input(name, "Myvitamins", group, flavour), settings)
 
-    result, _ = _run(recovery, _answer("Восстановление", "Recovery", "ваниль"), settings)
-
-    assert result["calls"] == 1
-    assert result["content"]["ru"]["generated_title"] == "Myvitamins Восстановление, ваниль, 500 г"
+    assert result["content"]["ru"]["generated_title"] == title
+    assert llm.kinds() == ["card"]
 
 
 def test_turkish_names_do_not_get_the_english_name_words():
@@ -303,65 +491,6 @@ def test_turkish_names_do_not_get_the_english_name_words():
     pack = sc.parse_pack("X 30 servings")
     assert sc._without_piece_form("Креатин, таблетки", pack, "ru") == "Креатин"
     assert sc._without_piece_form("Креатин, таблетки", pack, "ru", keep_serving_form=True) == "Креатин, таблетки"
-
-
-@pytest.mark.parametrize("model_en, source, added", [
-    ("Soft Gels Omega 3 1000 mg", "Omega-3 Softgels 1000mg", []),
-    ("Pre Workout", "Pre-Workout", []),
-    ("Creatine Monohydrate Creapure Micronized", "Creapure® Micronized Creatine", ["monohydrate"]),
-    ("Micronised Creatine Creapure", "Creapure® Micronized Creatine", []),
-    ("A-Z Multivitamins", "A-Z Multivitamin Tablets", []),
-    ("3-in-1 Creatine, Collagen and Electrolytes", "3-in-1 Creatine + Collagen + Electrolytes", []),
-    ("Zinc and Magnesium", "Zinc & Magnesium Capsules", []),
-    ("Sleep Support Capsules", "Sleep Capsules", ["support"]),
-])
-def test_added_name_words(model_en, source, added):
-    assert sc.added_name_words(model_en, source) == added
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("variant_ru", ["", "Mixed Berry Lime", "ягоды и лайм 5"])
-def test_untranslated_flavour_sends_the_title_to_moderation(variant_ru, settings):
-    result, _ = _run(
-        THREE_IN_ONE,
-        _answer("Креатин, коллаген и электролиты 3-в-1", "3-in-1 Creatine, Collagen and Electrolytes", variant_ru),
-        settings,
-    )
-
-    assert result["content"]["ru"]["generated_title"] == "Myvitamins Креатин, коллаген и электролиты 3-в-1, 237 г"
-    assert sc.log_problems(_log(result, THREE_IN_ONE))["title"] == ["supplement_variant_lost"]
-
-
-@pytest.mark.django_db
-def test_seo_short_name_is_the_whole_product_name(settings):
-    """32663: SEO-заголовок был «Myvitamins Креатин — купить» — название резалось по первой запятой."""
-    result, _ = _run(
-        THREE_IN_ONE,
-        _answer("Креатин, коллаген и электролиты 3-в-1", "3-in-1 Creatine, Collagen and Electrolytes", "ягоды и лайм"),
-        settings,
-    )
-
-    content, supplement = result["content"], result["rule_content"]["supplement"]
-    assert content["ru"]["generated_title"] == "Myvitamins Креатин, коллаген и электролиты 3-в-1, ягоды и лайм, 237 г"
-    assert content["ru"]["seo_title"] == "Myvitamins Креатин, коллаген и электролиты 3-в-1 — купить"
-    assert "креатин коллаген и электролиты 3-в-1" in content["ru"]["keywords"]
-    # Пересборка SEO из лога даёт то же.
-    rebuilt = supplement_seo_refresh._new_values(supplement, content["ru"]["generated_title"], "")
-    assert rebuilt["ru"]["meta_title"] == content["ru"]["seo_title"]
-
-
-@pytest.mark.django_db
-def test_known_line_of_a_shop_card_is_still_named_by_the_dictionary(settings):
-    gummies = _input(
-        "Myvitamins Hair, Skin and Nails Gummies Blueberry 60 Gummies", "Myvitamins", "Hair, Skin and Nails Gummies",
-        "Blueberry",
-    )
-
-    result, _ = _run(gummies, _answer("Волосы, кожа и ногти", "Hair, Skin and Nails"), settings)
-
-    assert result["content"]["ru"]["generated_title"] == (
-        "Myvitamins Комплекс для волос, кожи и ногтей, черника, 60 жевательных конфет"
-    )
 
 
 # --- в) предупреждение «may lead to» -------------------------------------------------

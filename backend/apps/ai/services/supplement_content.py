@@ -33,7 +33,7 @@ from django.conf import settings
 
 from apps.ai.models import AIProcessingLog
 from apps.ai.services import (
-    supplement_brands, supplement_glossary, supplement_judge, supplement_memory, translation_memory,
+    supplement_brands, supplement_glossary, supplement_judge, supplement_memory, supplement_names, translation_memory,
 )
 from apps.ai.services.medicine_reference import fold_tr, latin_tr, ru_plural, translate_reference_field
 from apps.ai.services.medicine_title import CYRILLIC_RE, looks_like_source_name
@@ -84,7 +84,7 @@ _PIECE_WORDS = {
     "капсула": "capsule", "капсулы": "capsule", "капсул": "capsule",
     "таблетка": "tablet", "таблетки": "tablet", "таблеток": "tablet", "саше": "sachet",
     # Английский источник (Myvitamins, 28.12.2026): «90Capsules», «60gummies», «360Softgels», «20servings».
-    "capsule": "capsule", "capsules": "capsule", "softgels": "capsule", "tablets": "tablet",
+    "capsule": "capsule", "capsules": "capsule", "softgels": "capsule", "tablets": "tablet", "tabs": "tablet",
     "caplets": "tablet", "lozenges": "lozenge", "sachets": "sachet", "serving": "serving", "servings": "serving",
 }
 _VOLUME_WORDS = {
@@ -1399,17 +1399,9 @@ SYSTEM_PROMPT = """
 """
 
 
-_SHOP_CARD_PROMPT = """
-Бренд и вариант товара (вкус, признак) программа подставит сама — в product их не пиши. В product — только перевод названия товара из source_name: не добавляй вещества, формы вещества («моногидрат») и назначения, которых в названии нет. В ru всё название по-русски («Electrolyte Powder» → «Электролитный порошок», «Micronized Creatine» → «Микронизированный креатин»); латиницей остаётся только товарный знак — слово со знаком ® или ™, вместе со знаком («Creapure®»), и обозначения. С заглавной буквы в ru — только первое слово.
-"""
-_VARIANT_PROMPT = """
-Ещё одно поле ответа — "variant": {"ru": "...", "en": "..."} — перевод variant из данных (вкус товара): ru — со строчной буквы, в именительном падеже, без слов «вкус» и «со вкусом»: «Pink Grapefruit» → «розовый грейпфрут», «Apple & Kiwi» → «яблоко и киви», «Summer Berries» → «летние ягоды».
-"""
-
-
-def card_system_prompt(sections: dict, card: Optional[ShopCard] = None, ask_variant: bool = False) -> str:
+def card_system_prompt(sections: dict) -> str:
     """Запрос карточки: у источника не на турецком (язык — по тексту разделов) модели не говорят «товары из
-    Турции» и «турецкие слова»; у карточки с частями названия от магазина — что переводить только название."""
+    Турции» и «турецкие слова»."""
     prompt = SYSTEM_PROMPT
     if supplement_memory.source_language(sections) != "tr":
         prompt = (
@@ -1417,8 +1409,6 @@ def card_system_prompt(sections: dict, card: Optional[ShopCard] = None, ask_vari
             .replace("точные переводы турецких слов этого названия", "точные переводы слов этого названия")
             .replace("Без турецких слов и их транслитерации", "Без непереведённых слов источника и их транслитерации")
         )
-    if card:
-        prompt += _SHOP_CARD_PROMPT + (_VARIANT_PROMPT if ask_variant else "")
     return prompt
 
 
@@ -1458,12 +1448,11 @@ def _section_glossary(sections: dict) -> dict[str, dict[str, str]]:
 
 def _user_prompt(
     source_name: str, brand_ru: str, pack: Optional[Pack], input_data: dict, sections: dict,
-    program_blocks: Optional[list[str]] = None, variant: str = "",
+    program_blocks: Optional[list[str]] = None,
 ) -> str:
     # Производитель модели не передаётся: в пилоте 25.10.2026 она писала его в описание.
     payload = {
         "source_name": source_name,
-        **({"variant": variant} if variant else {}),
         "brand_ru": brand_ru or None,
         "pack": {"ru": pack.ru, "en": pack.en, "form": pack.form_ru or None} if pack else None,
         "facts": _facts(input_data),
@@ -1711,42 +1700,12 @@ def title_pack(product: str, pack: Optional[Pack], locale: str) -> str:
     text = getattr(pack, locale, "") if pack is not None else ""
     if not text or not pack.piece or pack.piece == "piece":
         return text
-    noun = _PIECES[pack.piece][0][2].split()[-1] if locale == "ru" else _PIECES[pack.piece][1][1]
-    if noun[:5].lower() not in product.lower():
+    # «Мультивитамины жевательные, 30 жевательных конфет» — форму называет и прилагательное.
+    words = _PIECES[pack.piece][0][2].split() if locale == "ru" else [_PIECES[pack.piece][1][1]]
+    if not any(word[:5].lower() in product.lower() for word in words):
         return text
     count = text.split(" ", 1)[0]
     return f"{count} {_PIECES['piece'][0][2] if locale == 'ru' else _PIECES['piece'][1][1]}"
-
-
-# Прилагательное во множественном числе в конце: «мультивитаминные», «жевательные»; «Восстановление» — не оно.
-_ADJECTIVE_TAIL_RE = re.compile(r"[а-яё]{3,}(?:ные|ские|вые)$")
-# Вкус — отдельная часть названия: в названии товара слова «вкус» быть не должно.
-_FLAVOUR_WORD_RE = re.compile(r"(?<![а-яё])вкус", re.IGNORECASE)
-_NAME_LINK_WORDS = frozenset({"and", "with", "for", "of", "the", "in", "plus", "a"})
-
-
-def added_name_words(model_en: Any, source_product: str) -> list[str]:
-    """Слова английского «что это» модели, которых нет в названии магазина: «Creatine Monohydrate Creapure
-    Micronized» при «Creapure® Micronized Creatine» → ["monohydrate"] (повторный пилот 01.01.2027)."""
-    source = re.findall(r"[a-z0-9]+", source_product.lower())
-    joined = "".join(source)  # «Soft Gels» — «Softgels», «1000 mg» — «1000mg»
-
-    def same(word: str, other: str) -> bool:
-        # «Multivitamins» — «Multivitamin», «micronised» — «micronized»; «creatine» и «creapure» — разные слова.
-        common = next((i for i, (a, b) in enumerate(zip(word, other)) if a != b), min(len(word), len(other)))
-        return word == other or common >= max(4, min(len(word), len(other)) - 3)
-
-    return [
-        word for word in dict.fromkeys(re.findall(r"[a-z0-9]+", str(model_en or "").lower()))
-        if word not in _NAME_LINK_WORDS and word not in joined and not any(same(word, other) for other in source)
-    ]
-
-
-def _trademarks(text: str, source_product: str) -> str:
-    """Знак ® / ™ магазина у того же слова в переводе: «Creapure micronized» → «Creapure® micronized»."""
-    for word, sign in re.findall(r"([A-Za-z][A-Za-z0-9-]*)\s*([®™])", source_product):
-        text = re.sub(rf"(?<![\w®™]){re.escape(word)}(?![\w®™])", f"{word}{sign}", text, count=1, flags=re.IGNORECASE)
-    return text
 
 
 def _remembered(namespace: str, text: str) -> Optional[dict[str, str]]:
@@ -1756,61 +1715,56 @@ def _remembered(namespace: str, text: str) -> Optional[dict[str, str]]:
 
 
 def shop_card_product(
-    card: ShopCard, model_product: dict[str, str], model_variant: Any, pack: Optional[Pack], log_entry=None,
-) -> tuple[dict[str, str], dict[str, str], list[str]]:
-    """«Что это» карточки с частями названия от магазина → (с вариантом, без варианта, причины для модерации).
+    card: ShopCard, pack: Optional[Pack], llm, log_entry=None,
+) -> tuple[dict[str, str], dict[str, str], list[str], list[dict[str, Any]]]:
+    """«Что это» карточки с частями названия от магазина → (с вариантом, без варианта, причины, ответы модели).
 
-    Название товара — из памяти (один перевод на все вкусы и фасовки), иначе перевод модели; по-английски —
-    слова магазина. Вариант: признак — из словаря, вкус — из памяти или от модели; по-английски — как у магазина.
+    Название товара — из памяти (один перевод на все вкусы и фасовки), иначе отдельным запросом со сверкой
+    (``supplement_names``); по-английски — слова магазина. Вариант: признаки и частые вкусы — словарём, прочие
+    вкусы — из памяти или запросом; по-английски — как у магазина. Причины — для модерации: перевод названия не
+    прошёл сверку (в память не идёт) или вкус не переведён.
     """
-    problems = []
+    problems, calls = [], []
     known = _remembered(PRODUCT_NAME_NAMESPACE, card.product)
-    name_ru = known["ru"] if known else _trademarks(model_product.get("ru") or "", card.product)
-    if not known and (_ADJECTIVE_TAIL_RE.search(name_ru) or not CYRILLIC_RE.search(name_ru)):
-        # «A-Z мультивитаминные [таблетки]»: от названия осталось прилагательное без слова формы;
-        # «Creapure® Micronized Creatine»: название не переведено (слова источника латиницей допустимы, но не все).
-        name_ru = ""
-    if name_ru and not known:
-        # Без английского ответа сверить не с чем; вкус в названии товара разошёлся бы по всем вкусам из памяти.
-        if (
-            not model_product.get("en") or added_name_words(model_product.get("en"), card.product)
-            or (card.variant and _FLAVOUR_WORD_RE.search(name_ru))
-        ):
+    name_ru = known["ru"] if known else ""
+    if not known:
+        name_ru, remarks, calls = supplement_names.translate_name(card.product, llm)
+        if remarks:
             problems.append("supplement_title_added_words")
-        else:
+        elif name_ru:
             supplement_memory._remember(
                 {card.product: {"ru": name_ru, "en": card.product}}, log_entry, namespace=PRODUCT_NAME_NAMESPACE
             )
+    # Форму в русском названии («Капсулы для сна») пишет и английское: «Sleep Capsules», а не «Sleep».
+    form_named = bool(_PIECE_FORM_ONLY_RE.search(name_ru))
+    # Торговое название до « | » — без слова формы: «ZMA Capsules | Zinc, Magnesium & Vitamin B6» → «ZMA».
+    trade = _PIECE_FORM_TAIL_RE.sub("", card.trade).strip()
     name = {
-        "ru": " ".join(part for part in (card.trade, name_ru[:1].upper() + name_ru[1:]) if part) if name_ru else "",
-        # Слова магазина; форма штучной фасовки снимается, как в ru, — её пишет фасовка («…, 90 capsules»).
-        "en": " ".join(
-            part for part in (card.trade, _without_piece_form(card.product, pack, "en", keep_serving_form=True)) if part
-        ),
+        "ru": " ".join(part for part in (trade, name_ru[:1].upper() + name_ru[1:]) if part) if name_ru else "",
+        "en": " ".join(part for part in (
+            trade, card.product if form_named else _without_piece_form(card.product, pack, "en", keep_serving_form=True),
+        ) if part),
     }
     variant_ru = ""
     if card.variant:
-        variant_ru = supplement_glossary.variant_sign(card.variant)
-        known_variant = None if variant_ru else _remembered(VARIANT_NAMESPACE, card.variant)
-        if known_variant:
-            variant_ru = known_variant["ru"]
-        elif not variant_ru:
-            answer = model_variant.get("ru") if isinstance(model_variant, dict) else ""
-            variant_ru = _translated(answer, "ru")
-            variant_ru = variant_ru[:1].lower() + variant_ru[1:]
-            if re.search(r"[A-Za-z]", variant_ru) or _numbers(variant_ru) - _numbers(card.variant):
-                variant_ru = ""
-            if variant_ru:
-                supplement_memory._remember(
-                    {card.variant: {"ru": variant_ru, "en": card.variant}}, log_entry, namespace=VARIANT_NAMESPACE
-                )
+        variant_ru, learned, variant_calls = supplement_names.variant_text(
+            card.variant, lambda text: (_remembered(VARIANT_NAMESPACE, text) or {}).get("ru"), llm
+        )
+        calls = [*calls, *variant_calls]
+        if learned:
+            supplement_memory._remember(
+                {text: {"ru": ru, "en": text} for text, ru in learned.items()}, log_entry, namespace=VARIANT_NAMESPACE
+            )
         if not variant_ru:
             problems.append("supplement_variant_lost")
+        # Часть варианта, уже названная товаром, не повторяется: «Sugar-Free … Gummies Sugar Free Strawberry»,
+        # «Vimto Multivitamin Gummies Vimto».
+        variant_ru = ", ".join(part for part in variant_ru.split(", ") if part.lower() not in name["ru"].lower())
     product_text = {
         "ru": ", ".join(part for part in (name["ru"], variant_ru) if part) if name["ru"] else "",
         "en": ", ".join(part for part in (name["en"], card.variant) if part),
     }
-    return product_text, name, problems
+    return product_text, name, problems, calls
 
 
 def _ingredients(rows: Any, locale: str) -> str:
@@ -1920,20 +1874,14 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
     card = shop_card(input_data, source_name)
     # Название для модели — без варианта и торгового названия: их подставляет код.
     model_name = card.model_name if card else source_name
-    ask_variant = bool(
-        card and card.variant and not supplement_glossary.variant_sign(card.variant)
-        and not _remembered(VARIANT_NAMESPACE, card.variant)
-    )
-    request = dict(
-        system_prompt=card_system_prompt(sections, card, ask_variant),
+    llm_result = llm.generate_content(
+        system_prompt=card_system_prompt(sections),
         user_prompt=_user_prompt(
-            model_name, _known_brand_ru(source_name), pack, input_data, sections, program_blocks,
-            variant=card.variant if ask_variant else "",
+            model_name, _known_brand_ru(source_name), pack, input_data, sections, program_blocks
         ),
         max_tokens=LLM_MAX_TOKENS,
         temperature=0.2,
     )
-    llm_result = llm.generate_content(**request)
     result.update(llm_result)
     _add_usage(result, memory_usage)
     if llm_result.get("truncated") or llm_result.get("json_error"):
@@ -1956,18 +1904,12 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
             brand_ru = candidate
             translation_memory.remember(BRAND_NAMESPACE, {brand: {"ru": brand_ru, "en": brand}}, log=log_entry)
 
-    def model_product(reply: dict) -> dict[str, str]:
-        product_answer = reply.get("product") if isinstance(reply.get("product"), dict) else {}
-        text = {
-            locale: _without_piece_form(
-                _translated(product_answer.get(locale), locale, model_name), pack, locale, keep_serving_form=bool(card)
-            )
-            for locale in ("ru", "en")
-        }
-        text["ru"] = _form_case(text["ru"])
-        return text
-
-    product_text = model_product(answer)
+    product_answer = answer.get("product") if isinstance(answer.get("product"), dict) else {}
+    product_text = {
+        locale: _without_piece_form(_translated(product_answer.get(locale), locale, model_name), pack, locale)
+        for locale in ("ru", "en")
+    }
+    product_text["ru"] = _form_case(product_text["ru"])
     # Известная линейка — названием словаря, одинаково у всех вкусов и фасовок.
     line = supplement_glossary.line_product(_middle(source_name, pack)[len(brand):]) if pack and pack.piece else None
     if line:
@@ -1981,29 +1923,19 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
     product_name: dict[str, str] = {}
     card_problems: list[str] = []
     if card and not line:
-        model_text = product_text
-        product_text, product_name, card_problems = shop_card_product(
-            card, model_text, answer.get("variant"), pack, log_entry
-        )
-        if not product_name["ru"] or "supplement_title_added_words" in card_problems:
-            # Название не прошло проверки (не переведено, обрывок, лишнее слово) — один повтор того же запроса:
-            # в пробном прогоне 02.01.2027 второй ответ модели на то же название был верным.
-            again = llm.generate_content(**request)
-            _add_usage(result, again)
-            reply = again.get("content") if isinstance(again.get("content"), dict) else {}
-            model_text = model_product(reply)
-            if english_source:
-                model_text = english_source_product(model_text, pack, model_name)
-            if model_text["ru"]:
-                product_text, product_name, card_problems = shop_card_product(
-                    card, model_text, reply.get("variant") or answer.get("variant"), pack, log_entry
-                )
+        # Название и вариант — отдельными короткими запросами: ответ общего запроса о «что это» не используется.
+        product_text, product_name, card_problems, name_calls = shop_card_product(card, pack, llm, log_entry)
+        for call in name_calls:
+            _add_usage(result, call)
     baby_food = is_baby_food(source_name)
-    title_brand, product_text = _restore_lost_numbers(brand, product_text, pack, source_name, baby_food)
+    title_brand = brand
+    if not card:  # у карточки с частями от магазина бренд и название уже точные: «6 In 1 …» — не число бренда
+        title_brand, product_text = _restore_lost_numbers(brand, product_text, pack, source_name, baby_food)
     titles = {
         locale: assemble_title(
             title_brand, product_text[locale],
-            title_pack(product_text[locale], pack, locale) if english_source else getattr(pack, locale, ""), locale,
+            title_pack(product_text[locale], pack, locale) if english_source or card else getattr(pack, locale, ""),
+            locale,
         )
         if product_text[locale] else ""
         for locale in ("ru", "en")
