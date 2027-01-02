@@ -446,7 +446,8 @@ def test_card_description_gets_the_four_blocks(supplements_session, cards):
     assert memory["blocks"] == ["composition", "storage", "usage", "warnings"] and memory["rejected"] == {}
 
     # Запрос карточки: модели не говорят «товары из Турции» и «турецкие слова», готовые блоки перечислены.
-    assert len(prompts) == 1
+    # Кроме него — два коротких запроса названия товара: перевод и сверка (``supplement_names``).
+    assert len(prompts) == 3 and [p["max_tokens"] for p in prompts[1:]] == [300, 300]
     assert "Турци" not in prompts[0]["system_prompt"] and "турецк" not in prompts[0]["system_prompt"].lower()
     payload = json.loads(prompts[0]["user_prompt"].split("\n", 1)[1])
     assert payload["program_blocks"] == ["Состав", "Способ применения", "Предупреждения", "Хранение"]

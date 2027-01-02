@@ -517,6 +517,21 @@ VARIANT_SIGNS: dict[str, str] = {
     "sugar free": "без сахара",
     "unflavoured": "без вкуса",
     "unflavored": "без вкуса",
+    "extra strength": "повышенная дозировка",
+    "high strength": "высокая дозировка",
+}
+# Частые вкусы — словарём: модель переводила «Orange» как «оранжевый», «Sugar Free Apple» — «сахарный без сахара,
+# яблоко» (прогон каталога без записи 02.01.2027). Ключ — слова в нижнем регистре.
+FLAVOURS: dict[str, str] = {
+    "orange": "апельсин", "apple": "яблоко", "red apple": "красное яблоко", "strawberry": "клубника",
+    "lemon": "лимон", "lime": "лайм", "cherry": "вишня", "blueberry": "черника", "raspberry": "малина",
+    "peach": "персик", "watermelon": "арбуз", "mango": "манго", "pineapple": "ананас", "kiwi": "киви",
+    "vanilla": "ваниль", "chocolate": "шоколад", "banana": "банан", "grape": "виноград",
+    "grapefruit": "грейпфрут", "pink grapefruit": "розовый грейпфрут", "mixed berry": "ягодный микс",
+    "mixed berries": "ягодный микс", "summer berries": "летние ягоды", "blackcurrant": "чёрная смородина",
+    "cranberry": "клюква", "coconut": "кокос", "honey": "мёд", "mint": "мята", "pomegranate": "гранат",
+    "tropical": "тропические фрукты", "berry": "ягоды", "cola": "кола", "caramel": "карамель",
+    "salted caramel": "солёная карамель", "passion fruit": "маракуйя", "elderberry": "бузина",
 }
 # Форма штучной фасовки в названии линейки: её пишет фасовка («60 жевательных конфет»).
 _LINE_FORM_WORDS = frozenset({"gummies", "gummy", "capsules", "capsule", "tablets", "tablet", "softgels", "softgel"})
@@ -560,9 +575,10 @@ def line_product(text: Any) -> tuple[str, str] | None:
     «Hair, Skin and Nails Gummies Sugar Free Strawberry» → «Комплекс для волос, кожи и ногтей, без сахара,
     клубника». Незнакомое слово рядом с линейкой — None: название даст модель.
     """
-    words = re.findall(r"[a-z0-9]+", fold_tr(text))
+    # «Hair, Skin & Nails» — та же линейка, что «Hair, Skin and Nails»: союз не сравнивается.
+    words = [word for word in re.findall(r"[a-z0-9]+", fold_tr(text)) if word != "and"]
     for key, names in PRODUCT_LINES.items():
-        parts = key.split()
+        parts = [word for word in key.split() if word != "and"]
         start = next((i for i in range(len(words) - len(parts) + 1) if words[i:i + len(parts)] == parts), None)
         if start is None:
             continue
@@ -574,8 +590,9 @@ def line_product(text: Any) -> tuple[str, str] | None:
             if not size:
                 return None
             variant = LINE_VARIANTS[" ".join(rest[index:index + size])]
-            ru.append(variant[0])
-            en.append(variant[1])
+            if variant[0] not in ru:  # «Sugar-Free … Gummies Sugar Free Strawberry» — признак назван дважды
+                ru.append(variant[0])
+                en.append(variant[1])
             index += size
         return ", ".join(ru), ", ".join(en)
     return None
@@ -584,6 +601,48 @@ def line_product(text: Any) -> tuple[str, str] | None:
 def variant_sign(variant: Any) -> str:
     """Признак варианта по-русски («Non-Vegan» → «не для веганов») или '' — тогда это вкус."""
     return VARIANT_SIGNS.get(" ".join(re.findall(r"[a-z0-9]+", str(variant or "").lower())), "")
+
+
+_SIGN_KEYS = sorted(VARIANT_SIGNS, key=lambda key: -len(key))
+
+
+def variant_parts(variant: Any) -> tuple[list[str], str]:
+    """Вариант магазина → (признаки по-русски, вкус как у магазина).
+
+    «Sugar Free Strawberry» → (["без сахара"], "Strawberry"); «Red Apple (Extra Strength)» → (["повышенная
+    дозировка"], "Red Apple"); «Non-Vegan» → (["не для веганов"], ""); «Pink Grapefruit» → ([], "Pink Grapefruit").
+    """
+    text = re.sub(r"\s+", " ", str(variant or "")).strip()
+    signs: list[str] = []
+    found = True
+    while found and text:
+        found = False
+        for key in _SIGN_KEYS:
+            pattern = r"[\s-]+".join(re.escape(word) for word in key.split())
+            # Признак в скобках, в начале или в конце варианта; «Non-Vegan» раньше «Vegan» — ключи по длине.
+            match = re.search(rf"\(\s*{pattern}\s*\)|^{pattern}(?![\w-])|(?<![\w-]){pattern}$", text, re.IGNORECASE)
+            if match:
+                if VARIANT_SIGNS[key] not in signs:
+                    signs.append(VARIANT_SIGNS[key])
+                text = re.sub(r"\s+", " ", text[:match.start()] + " " + text[match.end():]).strip(" ,-")
+                found = True
+                break
+    return signs, text
+
+
+def flavour_ru(flavour: Any) -> str:
+    """Вкус из словаря: «Cherry Raspberry» → «вишня и малина», «Apple & Kiwi» → «яблоко и киви»; незнакомое слово — ''."""
+    words = [w for w in re.findall(r"[a-z]+", str(flavour or "").lower()) if w != "and"]
+    parts, index = [], 0
+    while index < len(words):
+        size = next((n for n in (2, 1) if " ".join(words[index:index + n]) in FLAVOURS), 0)
+        if not size:
+            return ""
+        parts.append(FLAVOURS[" ".join(words[index:index + size])])
+        index += size
+    if not parts:
+        return ""
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " и " + parts[-1]
 
 
 def brand_before_line(brand: str, source_name: str) -> str:

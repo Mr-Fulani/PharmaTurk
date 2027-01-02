@@ -259,6 +259,8 @@ def test_source_name_is_saved_and_survives_the_russian_title(supplements_session
 
 
 ANSWER = {
+    # Тот же ответ идёт и на отдельный запрос названия товара (``supplement_names``): он читает "ru".
+    "ru": "Коллаген",
     "brand": "Myvitamins",
     "brand_ru": "",
     "product": {"ru": "Коллаген", "en": "Collagen"},
