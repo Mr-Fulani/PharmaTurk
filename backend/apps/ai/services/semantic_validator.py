@@ -466,6 +466,10 @@ def _alias_in_source(alias: str, source_name: Any, locale: str) -> bool:
         for phrase, labels in FORM_PHRASES.items()
         if re.search(rf"(?<![a-z]){re.escape(phrase)}(?![a-z])", folded)
     ]
+    texts += [
+        labels[index] for word, labels in supplement_glossary.ENGLISH_NAME_WORDS.items()
+        if re.search(rf"(?<![a-z]){word}(?![a-z])", folded)
+    ]
     if any(_contains_phrase(_normalized(text), alias) for text in texts):
         return True
     # Другая форма того же слова: «эвкалиптовое масло» — OKALIPTUS (эвкалипт), «tea tree oil» —

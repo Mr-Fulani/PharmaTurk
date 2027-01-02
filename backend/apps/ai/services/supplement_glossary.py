@@ -481,10 +481,14 @@ GLOSSARY: dict[str, tuple[str, str, str]] = {
     # Английский источник (пилот Myvitamins 31.12.2026): «Monkfruit Extract» модель перевела «экстракт плодов монаха».
     "monkfruit": ("архат (монк-фрут)", "monk fruit / monkfruit", S),
     "monk fruit": ("архат (монк-фрут)", "monk fruit / monkfruit", S),
-    # Английское слово названия магазина — источник слова раздела в русском названии: «Sleep Capsules» — «Капсулы
-    # для сна», «Micronized Creatine» — «…креатин» (повторный пилот 01.01.2027: ложный ``title_category_mismatch``).
-    "creatine": ("креатин", "creatine", S),
-    "sleep": ("для сна", "sleep", D),
+}
+
+# Английское слово названия магазина — источник слова раздела в русском названии: «Sleep Capsules» — «Капсулы для
+# сна», «Micronized Creatine» — «…креатин» (повторный пилот 01.01.2027: ложный ``title_category_mismatch``). Не в
+# ``GLOSSARY``: там слово стало бы подсказкой модели и обязательным переводом и у турецких названий («OCEAN SLEEP»).
+ENGLISH_NAME_WORDS: dict[str, tuple[str, str]] = {
+    "creatine": ("креатин", "creatine"),
+    "sleep": ("для сна", "sleep"),
 }
 
 # Линейка, названная по назначению, а не по веществу: модель переводит её каждый раз по-своему (пилот Myvitamins

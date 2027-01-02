@@ -325,7 +325,8 @@ def shop_card(input_data: dict, source_name: str) -> Optional[ShopCard]:
     if brand and title.lower().startswith(brand.lower() + " "):
         title = title[len(brand):].strip()
     head = " ".join(part for part in (brand, title, variant) if part)
-    if not brand or not title or not source_name.lower().startswith(head.lower()):
+    rest = source_name[len(head):]
+    if not brand or not title or not source_name.lower().startswith(head.lower()) or (rest and not rest.startswith(" ")):
         return None
     trade, _bar, product = title.rpartition(" | ")
     if not product.strip():
@@ -1637,7 +1638,7 @@ def _form_case(text: str) -> str:
 _GENERIC_PRODUCT = {"ru": "пищевая добавка", "en": "Food Supplement"}
 
 
-def _without_piece_form(text: str, pack: Optional[Pack], locale: str) -> str:
+def _without_piece_form(text: str, pack: Optional[Pack], locale: str, keep_serving_form: bool = False) -> str:
     if not text or pack is None:
         return text
     original = text
@@ -1654,7 +1655,7 @@ def _without_piece_form(text: str, pack: Optional[Pack], locale: str) -> str:
             "", text, flags=re.IGNORECASE,
         ).rstrip(" ,")
     # У фасовки в порциях («30 порций») форму называет только «что это»: «Сон, капсулы», «Sleep Capsules».
-    while pack.piece and pack.piece != "serving":
+    while pack.piece and not (keep_serving_form and pack.piece == "serving"):
         shorter = _PIECE_FORM_TAIL_RE.sub("", text).strip(" ,")
         if shorter == text:
             break
@@ -1717,7 +1718,10 @@ def title_pack(product: str, pack: Optional[Pack], locale: str) -> str:
     return f"{count} {_PIECES['piece'][0][2] if locale == 'ru' else _PIECES['piece'][1][1]}"
 
 
-_ADJECTIVE_TAIL_RE = re.compile(r"[а-яё]{4,}(?:ые|ие)$")
+# Прилагательное во множественном числе в конце: «мультивитаминные», «жевательные»; «Восстановление» — не оно.
+_ADJECTIVE_TAIL_RE = re.compile(r"[а-яё]{3,}(?:ные|ские|вые)$")
+# Вкус — отдельная часть названия: в названии товара слова «вкус» быть не должно.
+_FLAVOUR_WORD_RE = re.compile(r"(?<![а-яё])вкус", re.IGNORECASE)
 _NAME_LINK_WORDS = frozenset({"and", "with", "for", "of", "the", "in", "plus", "a"})
 
 
@@ -1725,6 +1729,7 @@ def added_name_words(model_en: Any, source_product: str) -> list[str]:
     """Слова английского «что это» модели, которых нет в названии магазина: «Creatine Monohydrate Creapure
     Micronized» при «Creapure® Micronized Creatine» → ["monohydrate"] (повторный пилот 01.01.2027)."""
     source = re.findall(r"[a-z0-9]+", source_product.lower())
+    joined = "".join(source)  # «Soft Gels» — «Softgels», «1000 mg» — «1000mg»
 
     def same(word: str, other: str) -> bool:
         # «Multivitamins» — «Multivitamin», «micronised» — «micronized»; «creatine» и «creapure» — разные слова.
@@ -1733,7 +1738,7 @@ def added_name_words(model_en: Any, source_product: str) -> list[str]:
 
     return [
         word for word in dict.fromkeys(re.findall(r"[a-z0-9]+", str(model_en or "").lower()))
-        if word not in _NAME_LINK_WORDS and not any(same(word, other) for other in source)
+        if word not in _NAME_LINK_WORDS and word not in joined and not any(same(word, other) for other in source)
     ]
 
 
@@ -1761,10 +1766,16 @@ def shop_card_product(
     problems = []
     known = _remembered(PRODUCT_NAME_NAMESPACE, card.product)
     name_ru = known["ru"] if known else _trademarks(model_product.get("ru") or "", card.product)
-    if not known and _ADJECTIVE_TAIL_RE.search(name_ru):
-        name_ru = ""  # «A-Z мультивитаминные [таблетки]»: от названия осталось прилагательное без слова формы
+    if not known and (_ADJECTIVE_TAIL_RE.search(name_ru) or not CYRILLIC_RE.search(name_ru)):
+        # «A-Z мультивитаминные [таблетки]»: от названия осталось прилагательное без слова формы;
+        # «Creapure® Micronized Creatine»: название не переведено (слова источника латиницей допустимы, но не все).
+        name_ru = ""
     if name_ru and not known:
-        if added_name_words(model_product.get("en"), card.product):
+        # Без английского ответа сверить не с чем; вкус в названии товара разошёлся бы по всем вкусам из памяти.
+        if (
+            not model_product.get("en") or added_name_words(model_product.get("en"), card.product)
+            or (card.variant and _FLAVOUR_WORD_RE.search(name_ru))
+        ):
             problems.append("supplement_title_added_words")
         else:
             supplement_memory._remember(
@@ -1773,7 +1784,9 @@ def shop_card_product(
     name = {
         "ru": " ".join(part for part in (card.trade, name_ru[:1].upper() + name_ru[1:]) if part) if name_ru else "",
         # Слова магазина; форма штучной фасовки снимается, как в ru, — её пишет фасовка («…, 90 capsules»).
-        "en": " ".join(part for part in (card.trade, _without_piece_form(card.product, pack, "en")) if part),
+        "en": " ".join(
+            part for part in (card.trade, _without_piece_form(card.product, pack, "en", keep_serving_form=True)) if part
+        ),
     }
     variant_ru = ""
     if card.variant:
@@ -1946,7 +1959,9 @@ def run_supplement_content(product, input_data: dict, llm, log_entry=None) -> di
     def model_product(reply: dict) -> dict[str, str]:
         product_answer = reply.get("product") if isinstance(reply.get("product"), dict) else {}
         text = {
-            locale: _without_piece_form(_translated(product_answer.get(locale), locale, model_name), pack, locale)
+            locale: _without_piece_form(
+                _translated(product_answer.get(locale), locale, model_name), pack, locale, keep_serving_form=bool(card)
+            )
             for locale in ("ru", "en")
         }
         text["ru"] = _form_case(text["ru"])

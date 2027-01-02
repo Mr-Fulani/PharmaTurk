@@ -96,6 +96,7 @@ def test_shop_card_takes_the_parts_from_the_parser_fields():
     {"name": "Myvitamins Collagen Capsules 90Capsules", "attributes": {"origin_country_code": "GB"}},
     # Название собрано не из этих полей — части не угадываются.
     _input("Myvitamins Collagen Capsules 90Capsules", "Myvitamins", "Marine Collagen"),
+    _input("Myvitamins Collagenix Vanilla 250G", "Myvitamins", "Collagen"),
 ])
 def test_without_shop_fields_the_name_is_read_as_before(input_data):
     assert sc.shop_card(input_data, input_data["name"]) is None
@@ -260,7 +261,53 @@ def test_form_stays_in_both_titles_when_the_pack_is_counted_in_servings(settings
     assert result["content"]["en"]["generated_title"] == "Myvitamins Sleep Capsules, 30 servings"
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("product_ru, product_en", [
+    ("Креатин моногидрат Creapure", ""),  # без английского ответа сверить не с чем
+])
+def test_name_without_the_english_answer_is_not_trusted(product_ru, product_en, settings):
+    result, _ = _run(CREAPURE, _answer(product_ru, product_en, brand="Myprotein"), settings)
+
+    assert sc.log_problems(_log(result, CREAPURE))["title"] == ["supplement_title_added_words"]
+    assert sc._remembered(sc.PRODUCT_NAME_NAMESPACE, "Creapure® Micronized Creatine") is None
+
+
+@pytest.mark.django_db
+def test_flavour_inside_the_product_name_is_not_remembered(settings):
+    """Иначе «…порошок со вкусом летних ягод» из памяти получили бы и яблоко с киви."""
+    result, _ = _run(
+        HYDRATE_BERRIES, _answer("Электролитный порошок со вкусом летних ягод", "Electrolyte Powder", "летние ягоды"),
+        settings,
+    )
+
+    assert sc.log_problems(_log(result, HYDRATE_BERRIES))["title"] == ["supplement_title_added_words"]
+    assert sc._remembered(sc.PRODUCT_NAME_NAMESPACE, "Electrolyte Powder") is None
+
+
+@pytest.mark.django_db
+def test_noun_ending_like_an_adjective_is_a_name(settings):
+    recovery = _input("Myvitamins Recovery Vanilla 500G", "Myvitamins", "Recovery", "Vanilla")
+
+    result, _ = _run(recovery, _answer("Восстановление", "Recovery", "ваниль"), settings)
+
+    assert result["calls"] == 1
+    assert result["content"]["ru"]["generated_title"] == "Myvitamins Восстановление, ваниль, 500 г"
+
+
+def test_turkish_names_do_not_get_the_english_name_words():
+    """«sleep» и «creatine» нужны только проверке раздела: подсказкой модели и обязательным переводом не становятся."""
+    assert "SLEEP" not in sg.glossary_for("OCEAN SLEEP MELATONIN") and "sleep" not in sg.GLOSSARY
+    assert sg.missing_terms("CREATINE MONOHYDRATE", "Creatine Monohydrate, порошок", "Creatine Monohydrate Powder") == []
+    assert sc._translated("Sleep Well", "ru", "NUTRAXIN SLEEP WELL 60 tablet") == "Sleep Well"
+    # Форма в конце «что это» у фасовки в порциях остаётся только у карточки с частями названия от магазина.
+    pack = sc.parse_pack("X 30 servings")
+    assert sc._without_piece_form("Креатин, таблетки", pack, "ru") == "Креатин"
+    assert sc._without_piece_form("Креатин, таблетки", pack, "ru", keep_serving_form=True) == "Креатин, таблетки"
+
+
 @pytest.mark.parametrize("model_en, source, added", [
+    ("Soft Gels Omega 3 1000 mg", "Omega-3 Softgels 1000mg", []),
+    ("Pre Workout", "Pre-Workout", []),
     ("Creatine Monohydrate Creapure Micronized", "Creapure® Micronized Creatine", ["monohydrate"]),
     ("Micronised Creatine Creapure", "Creapure® Micronized Creatine", []),
     ("A-Z Multivitamins", "A-Z Multivitamin Tablets", []),
