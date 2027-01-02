@@ -788,7 +788,10 @@ _EN_PROPERTY_RE = re.compile(r"^suitable for\b")
 _EN_STORAGE_RE = re.compile(r"^(?:store|keep)\b.*\b(?:cool|dry|refrigerat|sunlight|temperature)|°c")
 _EN_WARNING_RE = re.compile(
     r"\bdo not\b|\bnot suitable\b|\bshould not\b|\bkeep out\b|\bmay (?:also )?contain\b|\bhandles\b|\bconsult\b|"
-    r"\bpregnan|\bbreast-?feed|\ballerg|\bdoctor\b|\bavoid\b"
+    r"\bpregnan|\bbreast-?feed|\ballerg|\bdoctor\b|\bavoid\b|"
+    # «Long term intakes of this amount of vitamin B6 may lead to mild tingling and numbness», «Excessive
+    # consumption may produce laxative effects» — предупреждение о последствиях (повторный пилот 01.01.2027).
+    r"\bmay (?:lead to|cause|produce|result in)\b|\bexcessive (?:consumption|intakes?|use)\b|\blong[- ]term\b"
 )
 # «Take 2 tablets daily, do not exceed the dose» — указание о приёме, остаётся в способе применения.
 _EN_INTAKE_START_RE = re.compile(r"(?:consume|take|add|mix|dissolve|chew)\b")
@@ -1114,15 +1117,17 @@ def _translate(
     return accepted, rejected, usage
 
 
-def _remember(accepted: dict[str, dict[str, str]], log, replace: frozenset = frozenset()) -> None:
+def _remember(
+    accepted: dict[str, dict[str, str]], log, replace: frozenset = frozenset(), namespace: str = LINE_NAMESPACE
+) -> None:
     """Запись с логом карточки: отклонённый модератором лог снимает её из повторного использования.
 
     ``replace`` — части, чья автоматическая запись в памяти не прошла ``line_problems``: свежий перевод её заменяет.
     """
-    remember(LINE_NAMESPACE, accepted, log=log)
+    remember(namespace, accepted, log=log)
     # Запись карточки, которую модератор не принял, уступает свежему переводу (как ``rules.memory.remember``).
     stale = AITranslationMemory.objects.filter(
-        namespace=LINE_NAMESPACE,
+        namespace=namespace,
         source_hash__in=[source_hash(normalize_source_text(unit)) for unit in accepted],
         source_log__isnull=False,
     ).exclude(

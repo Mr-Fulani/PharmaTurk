@@ -481,6 +481,10 @@ GLOSSARY: dict[str, tuple[str, str, str]] = {
     # Английский источник (пилот Myvitamins 31.12.2026): «Monkfruit Extract» модель перевела «экстракт плодов монаха».
     "monkfruit": ("архат (монк-фрут)", "monk fruit / monkfruit", S),
     "monk fruit": ("архат (монк-фрут)", "monk fruit / monkfruit", S),
+    # Английское слово названия магазина — источник слова раздела в русском названии: «Sleep Capsules» — «Капсулы
+    # для сна», «Micronized Creatine» — «…креатин» (повторный пилот 01.01.2027: ложный ``title_category_mismatch``).
+    "creatine": ("креатин", "creatine", S),
+    "sleep": ("для сна", "sleep", D),
 }
 
 # Линейка, названная по назначению, а не по веществу: модель переводит её каждый раз по-своему (пилот Myvitamins
@@ -498,6 +502,17 @@ LINE_VARIANTS: dict[str, tuple[str, str]] = {
     "orange": ("апельсин", "Orange"),
     "lemon": ("лимон", "Lemon"),
     "vegan": ("веганский", "Vegan"),
+}
+# Признак товара в поле варианта магазина («Flavour: Vegan») — не вкус: переводится кодом, одинаково у всех
+# товаров и в форме, которую не нужно согласовывать с названием («Мультивитамины A-Z, для веганов»). Повторный
+# пилот 01.01.2027: модель выбросила «Vegan» / «Non-Vegan» из трёх названий.
+VARIANT_SIGNS: dict[str, str] = {
+    "vegan": "для веганов",
+    "non vegan": "не для веганов",
+    "vegetarian": "для вегетарианцев",
+    "sugar free": "без сахара",
+    "unflavoured": "без вкуса",
+    "unflavored": "без вкуса",
 }
 # Форма штучной фасовки в названии линейки: её пишет фасовка («60 жевательных конфет»).
 _LINE_FORM_WORDS = frozenset({"gummies", "gummy", "capsules", "capsule", "tablets", "tablet", "softgels", "softgel"})
@@ -560,6 +575,11 @@ def line_product(text: Any) -> tuple[str, str] | None:
             index += size
         return ", ".join(ru), ", ".join(en)
     return None
+
+
+def variant_sign(variant: Any) -> str:
+    """Признак варианта по-русски («Non-Vegan» → «не для веганов») или '' — тогда это вкус."""
+    return VARIANT_SIGNS.get(" ".join(re.findall(r"[a-z0-9]+", str(variant or "").lower())), "")
 
 
 def brand_before_line(brand: str, source_name: str) -> str:
