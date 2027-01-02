@@ -377,6 +377,7 @@ def _new_values(data: dict, name: str, description: str) -> Optional[dict]:
         baby_food=bool(data.get("baby_food")), usage=supplement_content.has_usage_paragraph(description),
         # В логах до 28.12.2026 отметки нет — все они о товарах из Турции.
         from_turkey=data.get("from_turkey") is not False,
+        product_name=data.get("product_name") if isinstance(data.get("product_name"), dict) else None,
     )
     return {
         locale: {
